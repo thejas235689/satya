@@ -13,6 +13,45 @@ approximated.
 
 ---
 
+## 0.85.0 — 2026-12-03
+
+The number grammar, checked production by production
+
+Every form in PSS Syntax 1 was run through the lexer. One was wrong.
+
+**`0777` was 777; it is 511.** `oct_number ::= 0 { oct_digit | _ }` — a leading
+zero makes the literal octal. The lexer had `0x`, `0b` and even a non-standard
+`0o` prefix but parsed the standard's own leading-zero form as decimal, so a
+model using it silently got a different value than the standard says.
+
+Now verified form by form:
+
+| production | example | value |
+|---|---|---|
+| `bin_number` | `0b1010`, `0b10_10` | 10 |
+| `oct_number` | `0777` | **511** (was 777) |
+| `dec_number` | `42`, `4_2` | 42 |
+| `hex_number` | `0xFF`, `0xA_B` | 255, 171 |
+| `based_bin_number` | `4'b1010`, `'b1010` | 10 |
+| `based_oct_number` | `'o17` | 15 |
+| `based_dec_number` | `8'd255`, `'sd10` | 255, 10 |
+| `based_hex_number` | `8'hFF`, `'hFF` | 255 |
+| `floating_point_dec_number` | `1.5`, `1_0.2_5` | float |
+| `floating_point_sci_number` | `2e6`, `1.5e3`, `1e+3`, `1.5e-3` | float |
+
+Underscore separators work in every form. Signed based literals (`'sb11` = 3,
+`4'sb1010` = 10) and sized signed (`'sd10`) parse.
+
+**A note on floats:** they render as their IEEE-754 binary32 word
+(`1.5` → `4609434218613702656`), which is the 0.68.0 behaviour — deliberate, and
+what lets a float value be stored in the same `i64` field as everything else.
+
+**Also accepted but not in the standard:** `0o777` (511). Kept for compatibility
+with models already written against it, but it is an extension, not PSS.
+
+**Verification:** 167 tests (1 new, covering every production); proof unchanged
+at 143 pass / 19 fail.
+
 ## 0.84.0 — 2026-12-03
 
 `satya keywords` — the reserved words, from the tool

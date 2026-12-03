@@ -486,6 +486,15 @@ impl Lexer {
                 }
             }
         }
+        // `oct_number ::= 0 { oct_digit | _ }` (PSS Syntax 1): a leading zero
+        // makes the literal octal, so `0777` is 511, not 777. It was parsed as
+        // decimal, which silently gave a different value than the standard says.
+        if s.len() > 1 && s.starts_with('0') && s.chars().all(|c| ('0'..='7').contains(&c)) {
+            let val = i64::from_str_radix(&s, 8).map_err(|_| {
+                PssError::new(format!("invalid octal literal `{}`", s), line, col)
+            })?;
+            return Ok(TokKind::Int(val));
+        }
         // Parse unsigned so a full 64-bit value such as
         // `18446744073709551615` keeps its bit pattern rather than failing.
         let val: i64 = s
@@ -536,5 +545,40 @@ mod keyword_tests {
             );
         }
         assert!(!is_reserved("componentx"), "a non-keyword was matched");
+    }
+}
+
+#[cfg(test)]
+mod number_tests {
+    use super::*;
+
+    fn one(src: &str) -> TokKind {
+        let toks = tokenize(src).unwrap();
+        toks.into_iter().next().unwrap().kind
+    }
+
+    #[test]
+    fn pss_number_forms() {
+        // Syntax 1, every production.
+        assert_eq!(one("0b1010"), TokKind::Int(10));
+        assert_eq!(one("0b10_10"), TokKind::Int(10));
+        assert_eq!(one("0xFF"), TokKind::Int(255));
+        assert_eq!(one("0xA_B"), TokKind::Int(171));
+        assert_eq!(one("42"), TokKind::Int(42));
+        assert_eq!(one("4_2"), TokKind::Int(42));
+        // A leading zero is octal: `oct_number ::= 0 { oct_digit | _ }`.
+        assert_eq!(one("0777"), TokKind::Int(511));
+        assert_eq!(one("0"), TokKind::Int(0));
+        // Based literals, sized and unsized, signed and unsigned.
+        assert_eq!(one("4'b1010"), TokKind::Int(10));
+        assert_eq!(one("8'hFF"), TokKind::Int(255));
+        assert_eq!(one("'b1010"), TokKind::Int(10));
+        assert_eq!(one("'o17"), TokKind::Int(15));
+        assert_eq!(one("'sd10"), TokKind::Int(10));
+        // Floating point, decimal and scientific.
+        assert!(matches!(one("1.5"), TokKind::Float(_)));
+        assert!(matches!(one("2e6"), TokKind::Float(_)));
+        assert!(matches!(one("1.5e-3"), TokKind::Float(_)));
+        assert!(matches!(one("1_0.2_5"), TokKind::Float(_)));
     }
 }
