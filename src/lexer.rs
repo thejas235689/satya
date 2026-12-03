@@ -6,6 +6,42 @@
 
 use crate::error::{PssError, PssResult};
 
+/// Every reserved word of the Portable Test and Stimulus language (PSS 3.1,
+/// Annex B), in the order the standard lists them.
+///
+/// The lexer deliberately does **not** turn these into tokens of their own —
+/// the parser matches on identifier text, which is what makes contextual
+/// keywords work. The table exists so a reserved word is never silently treated
+/// as an ordinary identifier: `is_reserved` lets the parser ask. A word missing
+/// from here is how `exec run_start` came to parse cleanly and do nothing.
+pub const KEYWORDS: &[&str] = &[
+    "abstract", "action", "activity", "annotation", "array", "as",
+    "assert", "atomic", "bind", "bins", "bit", "body",
+    "bool", "break", "buffer", "chandle", "class", "compile",
+    "component", "concat", "const", "constraint", "continue", "cover",
+    "covergroup", "coverpoint", "cross", "declaration", "default", "disable",
+    "dist", "do", "dynamic", "else", "enum", "eventually",
+    "exec", "export", "extend", "false", "file", "float32",
+    "float64", "forall", "foreach", "function", "has", "header",
+    "if", "iff", "ignore_bins", "illegal_bins", "import", "in",
+    "init_down", "init_up", "inout", "input", "instance", "int",
+    "join_branch", "join_first", "join_none", "join_select", "list", "lock",
+    "map", "match", "monitor", "mutable", "null", "numeric",
+    "output", "overlap", "override", "package", "parallel", "pool",
+    "post_solve", "pre_body", "pre_solve", "private", "protected", "public",
+    "pure", "rand", "randomize", "ref", "repeat", "replicate",
+    "resource", "return", "run_end", "run_start", "schedule", "select",
+    "sequence", "set", "share", "soft", "solve", "state",
+    "static", "stream", "string", "struct", "super", "symbol",
+    "target", "this", "true", "type", "typedef", "unique",
+    "void", "while", "with", "yield",
+];
+
+/// Is `word` a reserved word of the language?
+pub fn is_reserved(word: &str) -> bool {
+    KEYWORDS.contains(&word)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokKind {
     /// Identifier or keyword.
@@ -466,3 +502,39 @@ pub fn tokenize(src: &str) -> PssResult<Vec<Token>> {
 }
 
 
+
+#[cfg(test)]
+mod keyword_tests {
+    use super::*;
+
+    #[test]
+    fn every_reserved_word_is_present() {
+        // PSS 3.1 Annex B. A word missing from the table is a word the parser
+        // may consume as an ordinary identifier — which is how `exec run_start`
+        // parsed cleanly and did nothing.
+        assert_eq!(KEYWORDS.len(), 118, "the reserved-word list is incomplete");
+        for w in [
+            "run_start", "run_end", "inout", "this", "annotation", "mutable",
+            "numeric", "private", "protected", "public", "declaration", "file",
+            "header",
+        ] {
+            assert!(is_reserved(w), "`{}` is a reserved word but is missing", w);
+        }
+    }
+
+    #[test]
+    fn no_duplicates_and_no_non_words() {
+        let mut seen = std::collections::BTreeSet::new();
+        for w in KEYWORDS {
+            assert!(seen.insert(*w), "`{}` appears twice", w);
+            assert!(
+                // `float32`, `float64` and `init_down` carry digits.
+                w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                    && w.chars().next().map(|c| c.is_ascii_lowercase()).unwrap_or(false),
+                "`{}` is not a keyword spelling",
+                w
+            );
+        }
+        assert!(!is_reserved("componentx"), "a non-keyword was matched");
+    }
+}

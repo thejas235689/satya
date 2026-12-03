@@ -13,6 +13,46 @@ approximated.
 
 ---
 
+## 0.83.0 — 2026-12-03
+
+The complete reserved-word table
+
+`src/lexer.rs` now carries all **118** reserved words of PSS 3.1 Annex B, with
+`is_reserved()` to ask.
+
+The lexer still does not turn them into tokens of their own — the parser matches
+on identifier text, which is what makes contextual keywords work. The table is
+there so a reserved word can never be silently treated as an ordinary
+identifier. That distinction is the point: because there was no table, a keyword
+Satya did not know was not an error, it was just a word some other rule quietly
+consumed.
+
+**What the audit found.** 105 of the 118 were already referenced somewhere in the
+source; these thirteen were not:
+
+```
+annotation  declaration  file  header  inout  mutable  numeric
+private  protected  public  run_end  run_start  this
+```
+
+Of those, one is a confirmed defect rather than a missing string:
+
+```pss
+component c { action a { int x; exec run_start { x = 1; } exec run_end { x = 2; } } }
+```
+```
+OK: parsed and lowered successfully
+solved: x=0        ← neither block ran
+```
+
+`run_start` and `run_end` are real PSS exec kinds. They parse, report success,
+and do nothing — the same silent-no-op class as `forall` and `exec body <lang>`.
+The table does not fix that; it makes it findable.
+
+**Verification:** 166 tests (2 new: the table is complete and duplicate-free, and
+every one of the thirteen previously-absent words is present); proof unchanged at
+143 pass / 19 fail.
+
 ## 0.82.0 — 2026-11-25
 
 Two defects from a user bug report
