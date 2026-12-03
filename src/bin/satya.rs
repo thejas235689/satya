@@ -69,6 +69,53 @@ fn run(args: &[String]) -> PssResult<()> {
             print!("{}", USAGE);
             Ok(())
         }
+        "keywords" => {
+            // The reserved-word table, from the tool rather than from the
+            // source. Without this the list existed only as a constant.
+            let words = satya::lexer::KEYWORDS;
+            if rest.iter().any(|a| a == "--count") {
+                println!("{}", words.len());
+            } else if rest.iter().any(|a| a == "--check") {
+                // `satya keywords --check model.pss`: which reserved words the
+                // model actually uses, so an editor or a reviewer can see the
+                // surface a model depends on.
+                let files = positional_files(rest);
+                let mut used: Vec<&str> = Vec::new();
+                for f in &files {
+                    let text = std::fs::read_to_string(f).unwrap_or_default();
+                    for w in words {
+                        let mut hit = false;
+                        let mut start = 0;
+                        while let Some(i) = text[start..].find(w) {
+                            let at = start + i;
+                            let before = text[..at].chars().next_back();
+                            let after = text[at + w.len()..].chars().next();
+                            let boundary = |c: Option<char>| {
+                                c.map(|c| !c.is_alphanumeric() && c != '_').unwrap_or(true)
+                            };
+                            if boundary(before) && boundary(after) {
+                                hit = true;
+                                break;
+                            }
+                            start = at + w.len();
+                        }
+                        if hit && !used.contains(w) {
+                            used.push(*w);
+                        }
+                    }
+                }
+                println!("{} of {} reserved words used", used.len(), words.len());
+                for w in used {
+                    println!("  {}", w);
+                }
+            } else {
+                for chunk in words.chunks(6) {
+                    println!("{}", chunk.join(" "));
+                }
+                println!("\n{} reserved words (PSS 3.1 Annex B)", words.len());
+            }
+            Ok(())
+        }
         "backends" => {
             for b in backend::all() {
                 println!("{:<8} {}", b.name(), b.description());

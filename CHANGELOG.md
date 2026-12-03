@@ -13,6 +13,40 @@ approximated.
 
 ---
 
+## 0.84.0 — 2026-12-03
+
+`satya keywords` — the reserved words, from the tool
+
+The table added in 0.83.0 existed only as a constant. It is now reachable:
+
+```
+satya keywords                # all 118, six per line
+satya keywords --count        # 118
+satya keywords --check m.pss  # which reserved words the model uses
+```
+
+`--check` is the useful one — it answers "what language surface does this model
+depend on" without reading the source:
+
+```
+$ satya keywords --check model.pss
+8 of 118 reserved words used
+  action  body  component  constraint  exec  in  int  rand
+```
+
+The match is word-boundary aware, so `internal` does not count as `in`.
+
+**Verification:** 166 tests; proof unchanged at 143 pass / 19 fail; both new
+forms run against the built binary.
+
+### Still not wired
+
+The table does not yet *validate* anything. `exec run_start` still parses and
+does nothing, because the parser has no warnings channel to report an
+unrecognised exec kind through — the same reason it could not report `forall`
+being dropped. Adding one is the next step, and it is what turns this from a
+listing into a check.
+
 ## 0.83.0 — 2026-12-03
 
 The complete reserved-word table
