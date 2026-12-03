@@ -249,13 +249,48 @@ impl Lexer {
                                     s.push('\\');
                                     s.push(e);
                                 } else {
-                                    s.push(match e {
-                                        'n' => '\n',
-                                        't' => '\t',
-                                        '\\' => '\\',
-                                        '"' => '"',
-                                        other => other,
-                                    });
+                                    // PSS Syntax 5. Anything not listed here
+                                    // used to be passed through as the literal
+                                    // character, so `"\r"` was the letter `r`
+                                    // and `"\a"` was `a` — a wrong value with no
+                                    // diagnostic.
+                                    match e {
+                                        'a' => s.push('\u{07}'),
+                                        'b' => s.push('\u{08}'),
+                                        'f' => s.push('\u{0C}'),
+                                        'n' => s.push('\n'),
+                                        'r' => s.push('\r'),
+                                        't' => s.push('\t'),
+                                        'v' => s.push('\u{0B}'),
+                                        '\\' => s.push('\\'),
+                                        '"' => s.push('"'),
+                                        '\'' => s.push('\''),
+                                        '?' => s.push('?'),
+                                        '0'..='7' => {
+                                            // `\ddd` — one to three octal digits.
+                                            let mut v = e.to_digit(8).unwrap();
+                                            let mut n = 1;
+                                            while n < 3 {
+                                                match self.peek() {
+                                                    Some(c) if ('0'..='7').contains(&c) => {
+                                                        v = v * 8 + c.to_digit(8).unwrap();
+                                                        self.bump();
+                                                        n += 1;
+                                                    }
+                                                    _ => break,
+                                                }
+                                            }
+                                            if v > 0o377 {
+                                                return Err(PssError::new(
+                                                    format!("escape `\\{}` is greater than \\377", v),
+                                                    line,
+                                                    col,
+                                                ));
+                                            }
+                                            s.push(char::from_u32(v).unwrap_or('\u{FFFD}'));
+                                        }
+                                        other => s.push(other),
+                                    }
                                 }
                             }
                         }
@@ -580,5 +615,47 @@ mod number_tests {
         assert!(matches!(one("2e6"), TokKind::Float(_)));
         assert!(matches!(one("1.5e-3"), TokKind::Float(_)));
         assert!(matches!(one("1_0.2_5"), TokKind::Float(_)));
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+
+    fn str_val(lit: &str) -> String {
+        let toks = tokenize(lit).unwrap();
+        match toks.into_iter().next().unwrap().kind {
+            TokKind::Str(s) => s,
+            other => panic!("expected a string, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn every_escape_in_the_standard_decodes_to_its_character() {
+        // PSS Syntax 5. Anything not listed used to pass through as the literal
+        // character, so "\r" was the letter `r`.
+        // Written with plain Rust escapes: a raw string whose content ends in a
+        // quote needs a wider delimiter, and getting that wrong silently turns
+        // the source into an unterminated literal.
+        let q = "\"";
+        let cases: &[(String, &str)] = &[
+            (format!("{q}\\a{q}"), "\u{07}"),
+            (format!("{q}\\b{q}"), "\u{08}"),
+            (format!("{q}\\f{q}"), "\u{0C}"),
+            (format!("{q}\\n{q}"), "\n"),
+            (format!("{q}\\r{q}"), "\r"),
+            (format!("{q}\\t{q}"), "\t"),
+            (format!("{q}\\v{q}"), "\u{0B}"),
+            (format!("{q}\\\\{q}"), "\\"),
+            (format!("{q}\\\"{q}"), "\""),
+            (format!("{q}\\'{q}"), "'"),
+            (format!("{q}\\?{q}"), "?"),
+            (format!("{q}\\101{q}"), "A"),
+            (format!("{q}\\7{q}"), "\u{07}"),
+            (format!("{q}\\377{q}"), "\u{FF}"),
+        ];
+        for (src, want) in cases {
+            assert_eq!(&str_val(src), want, "source {:?}", src);
+        }
     }
 }

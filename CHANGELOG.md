@@ -13,6 +13,41 @@ approximated.
 
 ---
 
+## 0.86.0 — 2026-12-03
+
+Every escape sequence in PSS Syntax 5
+
+The decoder handled `\n`, `\t`, `\\` and `\"` and passed **everything else
+through as the literal character**. So:
+
+```
+"\r"   gave the letter r      (should be 0x0D)
+"\a"   gave the letter a      (should be 0x07)
+"\101" gave d01               (should be the character A)
+```
+
+No diagnostic, no warning — a string value that silently differed from the
+standard in eleven of the twelve escapes. `\'` and `\?` were right by accident,
+because the fall-through happened to produce the correct character.
+
+All twelve now decode per the table:
+
+| escape | value | | escape | value |
+|---|---|---|---|---|
+| `\a` | 0x07 | | `\\` | 0x5C |
+| `\b` | 0x08 | | `\"` | 0x22 |
+| `\f` | 0x0C | | `\'` | 0x27 |
+| `\n` | 0x0A | | `\?` | 0x3F |
+| `\r` | 0x0D | | `\ddd` | one to three octal digits |
+| `\t` | 0x09 | | | |
+| `\v` | 0x0B | | | |
+
+`\ddd` takes one to three octal digits and errors above `\377`, as the standard
+allows implementations to do.
+
+**Verification:** 167 tests (1 new, one case per escape plus three `\ddd` forms);
+proof unchanged at 143 pass / 19 fail.
+
 ## 0.85.0 — 2026-12-03
 
 The number grammar, checked production by production
