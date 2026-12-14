@@ -13,6 +13,26 @@ approximated.
 
 ---
 
+## 0.87.0 — 2026-12-14
+
+`abstract action` at package scope
+
+Found by checking a real DMA model. The same family as 0.82.0's package-scope
+fix, which handled a plain `action` but not the modifier:
+
+```
+error: dma.pss: unexpected `abstract` at top level; expected a package,
+       component, action, struct, enum, import or extend declaration
+       (line 14, col 5)
+```
+
+`abstract action base_dma_a { … }` is an ordinary way to write a PSS base class,
+and the error message again listed `action` as expected. `parse_action` already
+consumes the modifier; only the guard in `parse_items` did not look past it.
+
+**Verification:** 167 tests; proof unchanged at 143 pass / 19 fail; the DMA model
+that failed now parses to 4 actions, 4 types, 1 component.
+
 ## 0.86.0 — 2026-12-03
 
 Every escape sequence in PSS Syntax 5

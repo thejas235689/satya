@@ -639,7 +639,13 @@ impl Parser {
         // skip path, so the test action vanished and the summary reported
         // `actions: 0`. File scope stays rejected (a component owns an action,
         // 12.3); this is only the package case.
-        if self.at_ident("action") && self.scope.is_some() {
+        // `abstract action` is an action declaration too — the modifier is
+        // consumed by `parse_action`. Without this an abstract base action at
+        // package scope was rejected as `unexpected abstract at top level`,
+        // which is how a perfectly ordinary PSS base class failed to parse.
+        let abstract_action =
+            self.at_ident("abstract") && self.peek_at(1).is_ident("action");
+        if (self.at_ident("action") || abstract_action) && self.scope.is_some() {
             return Ok(Item::Action(self.parse_action(false)?));
         }
         if self.at_ident("static") || self.at_ident("const") {
