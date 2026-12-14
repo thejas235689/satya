@@ -4068,3 +4068,30 @@ fn a_package_scope_action_reaches_the_model() {
     // File scope stays rejected: a component owns an action (12.3).
     assert!(compile_pss("action test { activity { } }").is_err());
 }
+
+#[test]
+fn a_component_level_struct_field_honours_its_type_constraints() {
+    // D3. `rand s txn;` on a component produced the variable but never the
+    // type's constraints, because only `action.fields` was walked. Both the
+    // range form and the set form must be enforced.
+    for constraint in ["a in [1..100]", "a inside {[1..100]}"] {
+        let m = compile_pss(&format!(
+            "package p {{ struct s {{ rand bit[7:0] a; constraint c {{ {}; }} }}
+             component c_c {{ rand s txn; action bare_a {{ exec body {{ }} }}
+               action t1 {{ activity {{ repeat (3) {{ do bare_a; }} }} }} }} }}",
+            constraint
+        ))
+        .unwrap();
+        let s = engine::run_scenario(&m, "t1", 1);
+        for st in &s.steps {
+            if let Some((_, v)) = st.fields.iter().find(|(k, _)| k == "txn.a") {
+                assert!(
+                    (1..=100).contains(v),
+                    "`{}`: txn.a={} violates the type's constraint",
+                    constraint,
+                    v
+                );
+            }
+        }
+    }
+}

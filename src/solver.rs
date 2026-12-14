@@ -914,12 +914,18 @@ fn hash_values(values: &BTreeMap<String, i64>) -> u64 {
 /// value in it, anything else to its own value.
 fn set_item_intervals(it: &Expr, ctx: &BTreeMap<String, i64>, env: &Env) -> Vec<(i64, i64)> {
     match it {
-        Expr::Range(lo, hi) => match (eval(lo, ctx, env), eval(hi, ctx, env)) {
+        // `inside {[1..100]}` — the parser produces `InRange` for a bracketed
+        // span inside a set, not `Range`. Falling through to `eval` made the
+        // item evaluate to 0, so the set became {0} and the constraint pinned
+        // the variable to zero.
+        Expr::InRange(_, lo, hi) | Expr::Range(lo, hi) => {
+            match (eval(lo, ctx, env), eval(hi, ctx, env)) {
             // The span is computed in i128: an open range such as `[..1]` is
             // `Range(i64::MIN, 1)`, whose span overflows i64 and used to panic.
-            (Some(lo), Some(hi)) if hi >= lo => vec![(lo, hi)],
-            _ => Vec::new(),
-        },
+                (Some(lo), Some(hi)) if hi >= lo => vec![(lo, hi)],
+                _ => Vec::new(),
+            }
+        }
         other => eval(other, ctx, env).map(|v| vec![(v, v)]).unwrap_or_default(),
     }
 }
@@ -3340,9 +3346,19 @@ fn collect_constraints(
         regular.push(e.clone());
     }
 
-    // Constraints declared on the types of this action's struct fields.
+    // Constraints declared on the types of this action's struct fields — and
+    // of the owning component's rand fields, which `collect_variables` already
+    // includes. Walking only `action.fields` meant `rand s txn;` on a component
+    // produced the variable but never its type's constraints, so `addr in
+    // [1..100]` declared on the struct was silently ignored.
     let mut visited: Vec<String> = Vec::new();
-    for f in &action.fields {
+    let component_fields = action
+        .owner
+        .as_ref()
+        .and_then(|o| model.components.get(o))
+        .map(|c| c.fields.clone())
+        .unwrap_or_default();
+    for f in action.fields.iter().chain(component_fields.iter()) {
         collect_type_constraints(
             model,
             f,

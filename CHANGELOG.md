@@ -13,6 +13,44 @@ approximated.
 
 ---
 
+## 0.88.0 — 2026-12-14
+
+D3 fixed: a struct's constraints now reach the action that uses it
+
+Issue #1's most damaging defect, reproduced on a real DMA model. Two separate
+causes, and the second only became visible after fixing the first.
+
+**Cause 1 — the wrong field list.** `collect_type_constraints` walked
+`action.fields` only. A `rand s txn;` declared on the **component** produced the
+variable (since 0.54.0) but never its type's constraints, so
+`constraint addr in [1..100]` on the struct was silently ignored. It now walks
+the owning component's fields too.
+
+**Cause 2 — the set item evaluated to 0.** With cause 1 fixed, `inside {[1..100]}`
+started pinning the variable to **zero**: the parser produces `Expr::InRange` for
+a bracketed span inside a set, and `set_item_intervals` only matched
+`Expr::Range`, so the item fell through to `eval` and became the interval `(0,0)`.
+It matches both now.
+
+```
+before:  txn.a = 213        (unconstrained, constraint "2/2 satisfied")
+after:   txn.a = 74, 18, 34
+```
+
+And on the reporting model:
+
+```
+before:  cfg.priority = 0    (violates `priority inside {[1..8]}`)
+after:   cfg.priority = 6
+```
+
+The second cause is worth recording as a near-miss: fixing cause 1 alone turned
+"ignored" into "pinned to zero", which is worse — a constraint that silently
+forces one value looks enforced and is not.
+
+**Verification:** 167 tests (1 new, both constraint forms); proof unchanged at
+143 pass / 19 fail.
+
 ## 0.87.0 — 2026-12-14
 
 `abstract action` at package scope
