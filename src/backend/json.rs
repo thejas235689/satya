@@ -41,6 +41,23 @@ impl Backend for JsonBackend {
         s.push_str(&format!("  \"step_count\": {},\n", scenario.steps.len()));
         s.push_str(&format!("  \"concrete_step_count\": {},\n", scenario.concrete_steps()));
 
+        if !scenario.joins.is_empty() {
+            s.push_str("  \"join_plans\": [\n");
+            for (i, plan) in scenario.joins.iter().enumerate() {
+                let branch_steps = plan.branch_steps.iter()
+                    .map(|range| format!("[{}, {}]", range.start, range.end))
+                    .collect::<Vec<_>>().join(", ");
+                let count = plan.count.map_or_else(|| "null".into(), |n| n.to_string());
+                let comma = if i + 1 < scenario.joins.len() { "," } else { "" };
+                s.push_str(&format!(
+                    "    {{\"group\": {}, \"policy\": \"{}\", \"count\": {}, \"selected_branches\": {:?}, \"branch_steps\": [{}], \"continuation_steps\": [{}, {}], \"evidence\": \"planning_only\"}}{}\n",
+                    plan.group, plan.policy, count, plan.selected_branches, branch_steps,
+                    plan.continuation_steps.start, plan.continuation_steps.end, comma
+                ));
+            }
+            s.push_str("  ],\n");
+        }
+
         s.push_str("  \"steps\": [\n");
         for (i, step) in scenario.steps.iter().enumerate() {
             s.push_str("    {\n");

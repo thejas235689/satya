@@ -244,6 +244,9 @@ fn emit_step(step: &Step, indent: &str) -> String {
 
 fn emit_exec_stmt(s: &mut String, st: &ExecStmt, indent: &str, fields: &[String]) {
     match st {
+        ExecStmt::RefDecl { name, .. } => {
+            s.push_str(&format!("{}/* ref {}: target lowering is not supported */\n", indent, name));
+        }
         ExecStmt::Decl { name, init } => {
             // A declaration inside an exec body is a real C local, scoped to
             // the block the emitter is currently inside.

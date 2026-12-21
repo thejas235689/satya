@@ -151,7 +151,7 @@ between the other buckets, and each Notes cell says why:
 | 59 | unique constraint | yes | `unique { arr }` and `unique { a, b, c }`; duplicates are moved to a free value in the repair pass, and an unsatisfiable set is reported rather than faked. |
 | 60 | Default constraints | yes |  |
 | 61 | Distribution directive | yes |  |
-| 62 | scheduling constraint statement | worse | the declared order is not honoured — `constraint sequence { a1, a2 };` with the activity listing `do a2; do a1;` runs `a2, a1` on every seed. |
+| 62 | scheduling constraint statement | partial | a sibling sequence constraint orders direct branches of one explicit schedule block; cycles are diagnosed. The historical proof’s attempt to reverse an already sequential activity is outside PSS 3.1 §13.2 and remains unchanged. |
 | 63 | covergroup declaration | yes |  |
 | 64 | covergroup instantiation | yes | verified fixed in 0.51.0
 | 65 | coverpoint declaration | yes |  |

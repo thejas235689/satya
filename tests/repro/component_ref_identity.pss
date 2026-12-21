@@ -1,0 +1,24 @@
+component device_c {
+    int v = 42;
+};
+component pss_top {
+    device_c real_obj;
+    device_c unrelated_obj;
+    function void assign(ref device_c target, int value) {
+        target.v = value;
+    }
+    exec init_up {
+        ref device_c alias_r = real_obj;
+        ref device_c alias_other = unrelated_obj;
+        assign(alias_r, 99);
+        assign(alias_other, 7);
+    }
+    action a {
+        int after;
+        int control;
+        exec pre_solve {
+            after = comp.real_obj.v;
+            control = comp.unrelated_obj.v;
+        }
+    };
+};

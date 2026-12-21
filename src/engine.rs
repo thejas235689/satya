@@ -7,7 +7,7 @@
 //! produces is backend-agnostic and can be replayed on a simulator, an
 //! emulator, a host processor (native C), or post-silicon hardware.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::{Activity, ActivityStmt, Covergroup, ExecStmt, Expr, JoinSpec, MonStmt, Path};
 use crate::ir::{Action, Field, FieldKind, Model};
@@ -129,11 +129,26 @@ pub struct Step {
     pub unresolved: bool,
 }
 
+/// Planning evidence only; an executable backend must realize the wait policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinDependency {
+    pub group: u32,
+    pub policy: &'static str,
+    /// Solved count for first/select when available.
+    pub count: Option<i64>,
+    /// Zero-based branch indices whose completion gates the continuation.
+    /// Runtime join_first has no statically selected branches.
+    pub selected_branches: Vec<usize>,
+    pub branch_steps: Vec<std::ops::Range<usize>>,
+    pub continuation_steps: std::ops::Range<usize>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Scenario {
     pub root_action: String,
     pub top_component: Option<String>,
     pub steps: Vec<Step>,
+    pub joins: Vec<JoinDependency>,
     pub warnings: Vec<String>,
     /// Sampled coverpoints and crosses.
     pub coverage: Vec<CoveragePoint>,
@@ -161,11 +176,18 @@ struct FlowObj {
 }
 
 #[derive(Debug, Clone)]
+struct ProducedFlow {
+    record: FlowRecord,
+    object: std::rc::Rc<FlowObj>,
+    used: bool,
+}
+
+#[derive(Debug, Clone)]
 struct PoolState {
     name: String,
     type_name: String,
     capacity: Option<i64>,
-    instances: Vec<FlowObj>,
+    instances: Vec<std::rc::Rc<FlowObj>>,
     /// Index of the next object to hand out for an `input`.
     read_cursor: usize,
 }
@@ -174,6 +196,16 @@ struct PoolState {
 struct ResourceState {
     capacity: usize,
     next: usize,
+}
+
+#[derive(Clone)]
+enum ExecBinding {
+    Scalar,
+    Reference {
+        ty: String,
+        /// Instance segments relative to the top component, not its type name.
+        instance: Option<Vec<String>>,
+    },
 }
 
 struct Engine<'a> {
@@ -190,6 +222,8 @@ struct Engine<'a> {
     /// value they shadowed. Restored when the block ends, so a local never
     /// leaks into the component field of the same name.
     decl_scopes: Vec<Vec<(String, Option<i64>)>>,
+    exec_bindings: Vec<HashMap<String, ExecBinding>>,
+    in_component_init: bool,
     /// Action-handle *arrays* in scope, innermost last: `(name, bound)` for a
     /// field like `c::t xs[2];`. Such a field has a declared extent but no
     /// `.size` entry (the solver records sizes only for arrays it owns), so
@@ -198,6 +232,7 @@ struct Engine<'a> {
     group_counter: u32,
     /// Concrete direct leaves from distinct branches of an explicit parallel group.
     overlap_starts: Vec<Vec<usize>>,
+    joins: Vec<JoinDependency>,
     pools: Vec<PoolState>,
     /// Element type -> the pool a static `bind <pool> *;` names, so an
     /// allocation of that type comes from that pool (PSS 14.3, Syntax 52).
@@ -209,8 +244,8 @@ struct Engine<'a> {
     current_label: Option<String>,
     /// Set while walking the copies of a `replicate` statement.
     current_replicated: bool,
-    /// Flow objects produced so far: type -> (producing step, id, consumed).
-    flow_produced: HashMap<String, Vec<(usize, usize, bool)>>,
+    /// Flow objects produced by preceding steps, with their realized values.
+    flow_produced: HashMap<String, Vec<ProducedFlow>>,
     /// Identity counter for flow objects that are not bound to a pool.
     flow_seq: usize,
     /// True while walking the body of a `cover` statement.
@@ -231,8 +266,11 @@ struct Engine<'a> {
     handle_seq: i64,
     /// Bump pointer for address claims, per region (PSS 24.8).
     claim_cursor: Vec<i64>,
+    nonallocatable_regions: HashSet<usize>,
     /// The value a `return` produced inside a user function (PSS 22.1).
     ret_value: Option<i64>,
+    /// Count requested foreign implementations that could not run at solve time.
+    unavailable_foreign_calls: usize,
     /// String-valued variables (PSS 7.2). Numeric solving is untouched; strings
     /// are carried alongside, because a `string` has no numeric value.
     strings: BTreeMap<String, String>,
@@ -377,6 +415,85 @@ fn branch_label(branch: &Activity) -> Option<&str> {
     }
 }
 
+/// Resolve sibling sequence constraints on direct branches of a schedule
+/// block. A concrete serial order is a valid realization of a schedule when
+/// there is no explicit parallel constraint on those branches (PSS 3.1 §13.2).
+/// Named sub-activity scopes and cross-block/hierarchical constraints are
+/// intentionally not handled by this bounded specialization.
+fn ordered_direct_schedule(
+    branches: &[Activity],
+    stmts: &[ActivityStmt],
+) -> Option<Result<Vec<usize>, &'static str>> {
+    let mut names = Vec::new();
+    for (index, branch) in branches.iter().enumerate() {
+        let Activity::Sequence(stmts) = branch;
+        let [stmt] = stmts.as_slice() else { return None };
+        let (stmt, label) = peel_label(stmt);
+        let path = match stmt {
+            ActivityStmt::Do(path) | ActivityStmt::DoConstrained { action: path, .. } => path,
+            _ => return None,
+        };
+        if let Some(label) = label {
+            names.push((label, index));
+        }
+        if let [name] = path.segments.as_slice() {
+            if Some(name.as_str()) != label {
+                names.push((name.as_str(), index));
+            }
+        }
+    }
+    let mut edges = std::collections::BTreeSet::new();
+    for stmt in stmts {
+        let ActivityStmt::SchedConstraint { parallel, refs } = peel_label(stmt).0 else {
+            continue;
+        };
+        let mut indices = Vec::new();
+        for name in refs {
+            let mut found = names.iter().filter(|(n, _)| *n == name.as_str());
+            if let Some((_, index)) = found.next() {
+                if found.next().is_some() {
+                    return Some(Err("scheduling reference is traversed more than once"));
+                }
+                indices.push(*index);
+            }
+        }
+        if indices.len() != refs.len() || indices.len() < 2 {
+            continue;
+        }
+        if *parallel {
+            // This branch-order specialization cannot start actions in lockstep.
+            return None;
+        }
+        for pair in indices.windows(2) {
+            edges.insert((pair[0], pair[1]));
+        }
+    }
+    if edges.is_empty() {
+        return None;
+    }
+    let mut degree = vec![0; branches.len()];
+    for &(_, end) in &edges {
+        degree[end] += 1;
+    }
+    let mut ready: std::collections::BTreeSet<_> =
+        (0..branches.len()).filter(|&i| degree[i] == 0).collect();
+    let mut order = Vec::with_capacity(branches.len());
+    while let Some(i) = ready.pop_first() {
+        order.push(i);
+        for &(_, after) in edges.range((i, 0)..=(i, usize::MAX)) {
+            degree[after] -= 1;
+            if degree[after] == 0 {
+                ready.insert(after);
+            }
+        }
+    }
+    Some(if order.len() == branches.len() {
+        Ok(order)
+    } else {
+        Err("cyclic sequence constraints in schedule block")
+    })
+}
+
 /// Run a scenario rooted at `root_action`.
 pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
     let top = model.top.clone();
@@ -387,16 +504,19 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
         warnings: Vec::new(),
         handle_scopes: Vec::new(),
         decl_scopes: Vec::new(),
+        exec_bindings: Vec::new(),
+        in_component_init: false,
         handle_array_scopes: Vec::new(),
         group_counter: 0,
         overlap_starts: Vec::new(),
+        joins: Vec::new(),
         pools: Vec::new(),
         pool_binds: HashMap::new(),
         resources: HashMap::new(),
         addr_cursors: model
             .addr_regions
             .iter()
-            .map(|r| (r.base, r.base + r.size))
+            .map(|r| (r.base, r.base.checked_add(r.size).unwrap_or(r.base)))
             .collect(),
         current_label: None,
         current_replicated: false,
@@ -411,7 +531,9 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
         exec_component: None,
         handle_seq: 0,
         claim_cursor: Vec::new(),
+        nonallocatable_regions: HashSet::new(),
         ret_value: None,
+        unavailable_foreign_calls: 0,
         strings: BTreeMap::new(),
         coverage: BTreeMap::new(),
         monitor_hits: BTreeMap::new(),
@@ -440,7 +562,9 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
     // `pre_solve`, `init_down` top-down and `init_up` bottom-up (PSS 22.1).
     if let Some(t) = &top {
         let mut visited = Vec::new();
+        eng.in_component_init = true;
         eng.run_component_inits(t, &mut visited);
+        eng.in_component_init = false;
     }
 
     let action = model.find_action(top.as_deref(), root_action).cloned();
@@ -501,6 +625,7 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
         root_action: root_action.to_string(),
         top_component: top,
         steps: eng.steps,
+        joins: eng.joins,
         warnings: eng.warnings,
         pools,
         addr_regions,
@@ -732,12 +857,14 @@ impl<'a> Engine<'a> {
                 // the steps that realize it (PSS 19.2).
                 let named = monitor
                     .clone()
-                    .and_then(|n| self.model.monitors.iter().find(|m| m.name == n).cloned());
+                    .and_then(|n| self.find_monitor(self.monitor_scope(&component), &n).cloned());
                 match named {
                     Some(m) => {
                         let mut binds: BTreeMap<String, usize> = BTreeMap::new();
                         let mut hits: Vec<usize> = Vec::new();
-                        let hit = self.match_monitor(&m.pattern, 0, 0, &mut binds, &mut hits);
+                        let hit = self.match_monitor(
+                            &m.pattern, m.component.as_deref(), 0, 0, &mut binds, &mut hits,
+                        );
                         // A monitor constraint filters the match (PSS 19.4): a
                         // realization whose bound values violate it is not a
                         // realization. A constraint that cannot be evaluated
@@ -799,7 +926,33 @@ impl<'a> Engine<'a> {
             // *after* the block waits for (PSS 12.3.6), so handle the pair here.
             // A labelled block (`L1: parallel join_branch(..) { .. }`) is the
             // common form, so peel the label before looking for the spec.
-            let (inner, _) = peel_label(stmt);
+            let (inner, label) = peel_label(stmt);
+            if let ActivityStmt::Schedule { branches, join: JoinSpec::All } = inner {
+                if mode == StepMode::Sequential {
+                    if let Some(order) = ordered_direct_schedule(branches, stmts) {
+                        match order {
+                            Ok(order) => {
+                                let saved_cover = self.in_cover;
+                                let saved_label = self.current_label.clone();
+                                self.in_cover |= covered_from_here;
+                                if let Some(label) = label {
+                                    self.current_label = Some(label.to_string());
+                                }
+                                for index in order {
+                                    self.walk_activity(
+                                        &branches[index], component.clone(), depth, mode, group, ctx,
+                                    );
+                                }
+                                self.in_cover = saved_cover;
+                                self.current_label = saved_label;
+                            }
+                            Err(error) => self.warnings.push(error.to_string()),
+                        }
+                        i += 1;
+                        continue;
+                    }
+                }
+            }
             let join_block = match inner {
                 ActivityStmt::Parallel { branches, join } | ActivityStmt::Schedule { branches, join } => {
                     Some((branches, join, matches!(inner, ActivityStmt::Schedule { .. })))
@@ -810,7 +963,7 @@ impl<'a> Engine<'a> {
                 if !matches!(join, JoinSpec::All) {
                     let continuation = stmts.get(i + 1);
                     let m = if is_schedule { StepMode::Schedule } else { StepMode::Parallel };
-                    self.walk_joined(branches, join, continuation, &component, depth, m, ctx);
+                    self.walk_joined(branches, join, continuation, &component, depth, m, (mode, group), ctx);
                     i += if continuation.is_some() { 2 } else { 1 };
                     continue;
                 }
@@ -837,11 +990,20 @@ impl<'a> Engine<'a> {
         component: &str,
         depth: usize,
         mode: StepMode,
+        outer: (StepMode, u32),
         ctx: &BTreeMap<String, i64>,
     ) {
         self.group_counter += 1;
         let g = self.group_counter;
         let mark = self.steps.len();
+        let mut branch_steps = vec![0..0; branches.len()];
+        let (policy, count) = match join {
+            JoinSpec::All => ("all", None),
+            JoinSpec::None => ("none", None),
+            JoinSpec::Branch(_) => ("branch", None),
+            JoinSpec::First(e) => ("first", eval_value(e, ctx, self.model, self.seed)),
+            JoinSpec::Select(e) => ("select", eval_value(e, ctx, self.model, self.seed)),
+        };
 
         // Which top-level branches does the following statement wait for?
         let gating: Vec<bool> = match join {
@@ -857,8 +1019,14 @@ impl<'a> Engine<'a> {
                         .unwrap_or(false)
                 })
                 .collect(),
-            JoinSpec::Select(e) => {
-                let n = eval_value(e, ctx, self.model, self.seed).unwrap_or(branches.len() as i64);
+            JoinSpec::Select(_) => {
+                let n = match count {
+                    Some(n) if n >= 0 && n as u128 <= branches.len() as u128 => n,
+                    _ => {
+                        self.warnings.push("join_select count is unknown or out of range; no selected dependency was inferred".into());
+                        0
+                    }
+                };
                 let n = n.max(0) as usize;
                 let mut flags = vec![false; branches.len()];
                 // The specific statements are selected randomly (12.3.6.1b).
@@ -875,11 +1043,22 @@ impl<'a> Engine<'a> {
             }
         };
 
+        if let JoinSpec::Branch(labels) = join {
+            for label in labels.iter().filter(|label| !branches.iter().any(
+                |branch| branch_label(branch) == Some(label.as_str())
+            )) {
+                self.warnings.push(format!("join_branch label `{}` does not name a branch", label));
+            }
+        }
+        if policy == "first" && !count.is_some_and(|n| n >= 1 && n as u128 <= branches.len() as u128) {
+            self.warnings.push("join_first count is unknown or out of range".into());
+        }
         let mut overlap_starts = Vec::new();
         for (k, b) in branches.iter().enumerate() {
             if gating[k] {
                 let start = self.steps.len();
                 self.walk_activity(b, component.to_string(), depth, mode, g, ctx);
+                branch_steps[k] = start..self.steps.len();
                 let Activity::Sequence(stmts) = b;
                 if mode == StepMode::Parallel
                     && matches!(join, JoinSpec::All)
@@ -891,13 +1070,31 @@ impl<'a> Engine<'a> {
                 }
             }
         }
+        let continuation_start = self.steps.len();
         if let Some(cont) = continuation {
-            self.walk_stmt(cont, component, depth, mode, g, ctx);
+            // A wait relationship does not make the following statement
+            // a member of the inner concurrent block.
+            self.walk_stmt(cont, component, depth, outer.0, outer.1, ctx);
         }
+        let continuation_steps = continuation_start..self.steps.len();
         for (k, b) in branches.iter().enumerate() {
             if !gating[k] {
+                let start = self.steps.len();
                 self.walk_activity(b, component.to_string(), depth, mode, g, ctx);
+                branch_steps[k] = start..self.steps.len();
             }
+        }
+        if continuation.is_some() {
+            self.joins.push(JoinDependency {
+                group: g,
+                policy,
+                count,
+                selected_branches: gating.iter().enumerate()
+                    .filter_map(|(i, waits)| waits.then_some(i))
+                    .collect(),
+                branch_steps,
+                continuation_steps,
+            });
         }
         self.enforce_contention(mark, g);
         overlap_starts.retain(|&i| {
@@ -932,10 +1129,10 @@ impl<'a> Engine<'a> {
                 self.dispatch_constrained(action, component, depth, mode, group, constraints, ctx);
             }
             ActivityStmt::Parallel { branches, join } => {
-                self.walk_joined(branches, join, None, component, depth, StepMode::Parallel, ctx);
+                self.walk_joined(branches, join, None, component, depth, StepMode::Parallel, (mode, group), ctx);
             }
             ActivityStmt::Schedule { branches, join } => {
-                self.walk_joined(branches, join, None, component, depth, StepMode::Schedule, ctx);
+                self.walk_joined(branches, join, None, component, depth, StepMode::Schedule, (mode, group), ctx);
             }
             ActivityStmt::Cover { body, .. } => {
                 // Everything scheduled inside a `cover` block is observed for
@@ -1215,10 +1412,8 @@ impl<'a> Engine<'a> {
                     )),
                 }
             }
-            // A scheduling constraint between action handles (PSS 16.2,
-            // Syntax 62). The engine walks the activity in one deterministic
-            // order, so `sequence` holds by construction; `parallel` records
-            // that the named handles are not ordered relative to one another.
+            // Declaration only: eligible direct schedule blocks apply
+            // sibling sequence constraints before traversing their branches.
             ActivityStmt::SchedConstraint { parallel, refs } => {
                 self.messages.push(format!(
                     "scheduling constraint: {} {{{}}}",
@@ -1287,6 +1482,31 @@ impl<'a> Engine<'a> {
             })
     }
 
+    /// Resolve Satya's dotted instance-action compatibility extension.
+    /// Traversal follows only actual child instance names, never a type or
+    /// a globally matching action leaf, and verifies the action owner.
+    fn resolve_instance_action(
+        &self,
+        current: &str,
+        dotted: &str,
+    ) -> Option<(String, Action)> {
+        let (instance_path, action) = dotted.rsplit_once('.')?;
+        let mut hierarchy = current.split('.');
+        let mut owner = hierarchy.next()?;
+        for instance in hierarchy.chain(instance_path.split('.')) {
+            let component = self.model.component(owner)?;
+            owner = component.subcomponents.iter()
+                .find(|(name, _)| name == instance)?.1.as_str();
+        }
+        let target = format!("{}.{}", current, instance_path);
+        let action_name = self.apply_override(&target, dotted, action);
+        let action = self.model.actions.get(&action_name)?;
+        if action.owner.as_deref() != Some(owner) || action.is_abstract {
+            return None;
+        }
+        Some((target, action.clone()))
+    }
+
     fn dispatch(
         &mut self,
         path: &Path,
@@ -1296,6 +1516,13 @@ impl<'a> Engine<'a> {
         group: u32,
         ctx: &BTreeMap<String, i64>,
     ) {
+        if path.segments.len() == 1 && path.last().contains('.') {
+            match self.resolve_instance_action(component, path.last()) {
+                Some((target, action)) => self.walk_action(&action, target, depth, mode, group, false),
+                None => self.push_unresolved(path.last(), component.to_string(), path, depth, mode, group),
+            }
+            return;
+        }
         let (target_component, action_name) = split_action_ref(path);
         let comp = if let Some(c) = target_component {
             resolve_component(self.model, component, &c).unwrap_or(c)
@@ -1351,6 +1578,19 @@ impl<'a> Engine<'a> {
         constraints: &[Expr],
         bindings: &BTreeMap<String, i64>,
     ) {
+        if path.segments.len() == 1 && path.last().contains('.') {
+            match self.resolve_instance_action(component, path.last()) {
+                Some((target, action)) => {
+                    if action.activity.is_some() {
+                        self.walk_action(&action, target, depth, mode, group, false);
+                    } else {
+                        self.record_step(&action, target, depth, mode, group, constraints, bindings);
+                    }
+                }
+                None => self.push_unresolved(path.last(), component.to_string(), path, depth, mode, group),
+            }
+            return;
+        }
         let (target_component, action_name) = split_action_ref(path);
         let comp = if let Some(c) = target_component {
             resolve_component(self.model, component, &c).unwrap_or(c)
@@ -1477,6 +1717,17 @@ impl<'a> Engine<'a> {
             "unresolved action `{}` (no definition in the model)",
             path.segments.join("::")
         ));
+        self.record_unresolved_step(action_name, comp, depth, mode, group);
+    }
+
+    fn record_unresolved_step(
+        &mut self,
+        action_name: &str,
+        comp: String,
+        depth: usize,
+        mode: StepMode,
+        group: u32,
+    ) {
         let idx = self.steps.len();
         self.steps.push(Step {
             index: idx,
@@ -1638,6 +1889,7 @@ impl<'a> Engine<'a> {
     /// and `return` propagate out of loops.
     fn exec_stmts(&mut self, stmts: &[ExecStmt], values: &mut BTreeMap<String, i64>) -> Flow {
         self.decl_scopes.push(Vec::new());
+        self.exec_bindings.push(HashMap::new());
         let flow = {
             let mut f = Flow::Normal;
             for st in stmts {
@@ -1665,7 +1917,74 @@ impl<'a> Engine<'a> {
                 }
             }
         }
+        self.exec_bindings.pop();
         flow
+    }
+
+    fn exec_binding(&self, name: &str) -> Option<&ExecBinding> {
+        self.exec_bindings.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn component_at(&self, instance: &[String]) -> Option<&crate::ir::Component> {
+        let mut component = self.model.components.get(self.model.top.as_deref()?)?;
+        for part in instance {
+            let (_, ty) = component.subcomponents.iter().find(|(name, _)| name == part)?;
+            component = self.model.components.get(ty)?;
+        }
+        Some(component)
+    }
+
+    // This subset intentionally models references to named child components
+    // of the top context, not action/flow objects or component arrays.
+    fn component_ref_instance(&mut self, ty: &str, init: Option<&Expr>) -> Option<Vec<String>> {
+        let Some(init) = init else { return None };
+        if matches!(init, Expr::Int(0)) {
+            return None;
+        }
+        if let Expr::Path(path) = init {
+            let segs = &path.segments;
+            if segs.as_slice() == ["null"] {
+                return None;
+            }
+            if let [name] = segs.as_slice() {
+                if let Some(ExecBinding::Reference { ty: previous, instance }) = self.exec_binding(name) {
+                    if previous == ty {
+                        return instance.clone();
+                    }
+                }
+            }
+            if self.exec_component.as_deref() == self.model.top.as_deref() {
+                let candidate = if segs.first().map(String::as_str) == Some("comp") {
+                    &segs[1..]
+                } else {
+                    &segs[..]
+                };
+                if !candidate.is_empty()
+                    && self.component_at(candidate).is_some_and(|c| c.name == ty)
+                {
+                    return Some(candidate.to_vec());
+                }
+            }
+        }
+        self.warnings.push(format!("unsupported or incompatible initializer for ref {}", ty));
+        None
+    }
+
+    fn ref_member_key(&self, path: &Path) -> Option<Result<String, String>> {
+        let (name, rest) = path.segments.split_first()?;
+        let ExecBinding::Reference { instance, .. } = self.exec_binding(name)? else {
+            return None;
+        };
+        let Some(instance) = instance else {
+            return Some(Err(format!("cannot dereference null ref {}", name)));
+        };
+        let [field] = rest else {
+            return Some(Err(format!("unsupported ref member path {}", path)));
+        };
+        if !self.component_at(instance).is_some_and(|c| c.fields.iter().any(|f| &f.name == field)) {
+            return Some(Err(format!("unresolved component member through ref {}", path)));
+        }
+        Some(Ok(format!("comp.{}.{}", instance.join("."), field)))
     }
 
     /// Run a user `function` / `task` body (PSS 22.1), binding its parameters
@@ -1690,6 +2009,66 @@ impl<'a> Engine<'a> {
         }
     }
 
+    fn foreign_method(&self, receiver: &[String], method: &str) -> Option<crate::ast::Function> {
+        let ty = self.exec_target_type(receiver).or_else(|| {
+            let name = receiver.first()?;
+            if receiver.len() != 1 {
+                return None;
+            }
+            let component = self.exec_component.as_deref()?.rsplit('.').next()?;
+            self.model.components.get(component)?.fields.iter()
+                .find(|field| &field.name == name)
+                .map(|field| field.type_name.clone())
+        })?;
+        let key = format!("{}::{}", ty, method);
+        if let Some(f) = self.model.functions.get(&key).filter(|f| f.is_foreign_method) {
+            return Some(f.clone());
+        }
+        if ty.contains("::") {
+            return None;
+        }
+        let suffix = format!("::{}", key);
+        let mut matches = self.model.functions.iter()
+            .filter(|(name, f)| f.is_foreign_method && name.ends_with(&suffix));
+        let (_, f) = matches.next()?;
+        if matches.next().is_none() { Some(f.clone()) } else { None }
+    }
+
+    fn report_unavailable_function(&mut self, f: &crate::ast::Function) -> bool {
+        if !f.is_foreign_method && !f.is_prototype && f.target_templates.is_empty() {
+            return false;
+        }
+        let name = match &f.scope {
+            Some(scope) => format!("{}::{}", scope, f.name),
+            None => f.name.clone(),
+        };
+        let reason = if !f.target_templates.is_empty() {
+            "a target-template implementation cannot execute on the solve platform"
+        } else {
+            "no foreign binding is available on the solve platform"
+        };
+        let warning = format!("cannot execute `{}`: {}", name, reason);
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
+        }
+        self.unavailable_foreign_calls += 1;
+        true
+    }
+
+    /// Diagnose a direct solve-time call before an unevaluated expression can
+    /// leave a solver-supplied default behind as though the call returned it.
+    fn report_unavailable_expr(&mut self, expr: &Expr) -> bool {
+        let f = match expr {
+            Expr::Call(name, _) => self.resolve_function(name),
+            Expr::Method(receiver, method, _) => match &**receiver {
+                Expr::Path(path) => self.foreign_method(&path.segments, method),
+                _ => None,
+            },
+            _ => None,
+        };
+        f.as_ref().is_some_and(|f| self.report_unavailable_function(f))
+    }
+
     fn call_user_function(
         &mut self,
         f: crate::ast::Function,
@@ -1697,17 +2076,28 @@ impl<'a> Engine<'a> {
         values: &mut BTreeMap<String, i64>,
     ) -> Option<i64> {
         let mut saved: Vec<(String, Option<i64>)> = Vec::new();
+        let mut bindings = HashMap::new();
         for (i, p) in f.params.iter().enumerate() {
             saved.push((p.clone(), values.get(p).copied()));
-            let v = args
-                .get(i)
-                .and_then(|a| eval_value(a, values, self.model, self.seed))
-                .unwrap_or(0);
-            values.insert(p.clone(), v);
+            if let Some(Some(ty)) = f.ref_param_types.get(i) {
+                let ty = ty.name();
+                let instance = self.component_ref_instance(&ty, args.get(i));
+                bindings.insert(p.clone(), ExecBinding::Reference { ty, instance });
+                values.remove(p);
+            } else {
+                bindings.insert(p.clone(), ExecBinding::Scalar);
+                let v = args
+                    .get(i)
+                    .and_then(|a| eval_value(a, values, self.model, self.seed))
+                    .unwrap_or(0);
+                values.insert(p.clone(), v);
+            }
         }
+        self.exec_bindings.push(bindings);
         self.ret_value = None;
         let _ = self.exec_stmts(&f.body, values);
         let ret = self.ret_value.take();
+        self.exec_bindings.pop();
         for (p, old) in saved {
             match old {
                 Some(v) => {
@@ -2025,12 +2415,27 @@ impl<'a> Engine<'a> {
 
     fn exec_one(&mut self, st: &ExecStmt, values: &mut BTreeMap<String, i64>) -> Flow {
         match st {
+            ExecStmt::RefDecl { name, ty, init } => {
+                let ty = ty.name();
+                let instance = self.component_ref_instance(&ty, init.as_ref());
+                if let Some(scope) = self.exec_bindings.last_mut() {
+                    scope.insert(name.clone(), ExecBinding::Reference { ty, instance });
+                }
+                Flow::Normal
+            }
             ExecStmt::Decl { name, init } => {
+                if let Some(scope) = self.exec_bindings.last_mut() {
+                    scope.insert(name.clone(), ExecBinding::Scalar);
+                }
                 // Record what this shadows so the block can restore it, then
                 // evaluate the initialiser into the local.
                 let prior = values.get(name).copied();
                 if let Some(scope) = self.decl_scopes.last_mut() {
                     scope.push((name.clone(), prior));
+                }
+                if init.as_ref().is_some_and(|e| self.report_unavailable_expr(e)) {
+                    values.remove(name);
+                    return Flow::Normal;
                 }
                 let v = match init {
                     Some(e) => {
@@ -2044,7 +2449,58 @@ impl<'a> Engine<'a> {
                 Flow::Normal
             }
             ExecStmt::Assign(path, rhs) => {
-                let base = path.segments.join(".");
+                // A direct reference assignment rebinds the local handle. A
+                // member assignment below updates the object it designates.
+                if let [name] = path.segments.as_slice() {
+                    if let Some(ExecBinding::Reference { ty, .. }) = self.exec_binding(name).cloned() {
+                        let instance = self.component_ref_instance(&ty, Some(rhs));
+                        if let Some(scope) = self.exec_bindings.iter_mut().rev().find(|s| s.contains_key(name)) {
+                            scope.insert(name.clone(), ExecBinding::Reference { ty, instance });
+                        }
+                        return Flow::Normal;
+                    }
+                }
+                let base = match self.ref_member_key(path) {
+                    Some(Ok(key)) if self.in_component_init => key,
+                    Some(Ok(_)) => {
+                        self.warnings.push("writing a component reference is only supported during component initialization".into());
+                        return Flow::Normal;
+                    }
+                    Some(Err(reason)) => {
+                        self.warnings.push(reason);
+                        return Flow::Normal;
+                    }
+                    None => path.segments.join("."),
+                };
+                // Keep the normal expression evaluator unchanged. A direct
+                // alias-member read deliberately uses the exact instance key,
+                // never its permissive leaf-name fallback.
+                let rhs_value;
+                let rhs = if let Expr::Path(source) = rhs {
+                    match self.ref_member_key(source) {
+                        Some(Ok(key)) => {
+                            if let Some(value) = values.get(&key) {
+                                rhs_value = Expr::Int(*value);
+                                &rhs_value
+                            } else {
+                                self.warnings.push(format!("ref member {} has no evaluated value", source));
+                                return Flow::Normal;
+                            }
+                        }
+                        Some(Err(reason)) => {
+                            self.warnings.push(reason);
+                            return Flow::Normal;
+                        }
+                        None => rhs,
+                    }
+                } else {
+                    rhs
+                };
+                if self.report_unavailable_expr(rhs) {
+                    values.remove(&base);
+                    self.strings.remove(&base);
+                    return Flow::Normal;
+                }
                 // A string assignment is carried in the string store rather than
                 // the numeric one (PSS 7.2).
                 // `y = f(...)` where `f` is a user function (PSS 22.1).
@@ -2193,6 +2649,14 @@ impl<'a> Engine<'a> {
                 // Address operations that allocate a handle (PSS 24.7.1.2.1,
                 // 24.10.4) run here, where the engine can extend its handle
                 // table.
+                if let Expr::Method(recv, name, args) = rhs {
+                    if let Expr::Path(recv) = recv.as_ref() {
+                        if let Some(handle) = self.alloc_region_method(recv, name, args, values) {
+                            values.insert(base, handle);
+                            return Flow::Normal;
+                        }
+                    }
+                }
                 if let Expr::Call(name, args) = rhs {
                     if let Some(v) = self.alloc_handle(name, args, values) {
                         values.insert(base, v);
@@ -2312,9 +2776,13 @@ impl<'a> Engine<'a> {
             ExecStmt::Break => Flow::Break,
             ExecStmt::Continue => Flow::Continue,
             ExecStmt::Return(e) => {
-                self.ret_value = e
-                    .as_ref()
-                    .and_then(|x| eval_value(x, values, self.model, self.seed));
+                self.ret_value = e.as_ref().and_then(|x| {
+                    if self.report_unavailable_expr(x) {
+                        None
+                    } else {
+                        eval_value(x, values, self.model, self.seed)
+                    }
+                });
                 Flow::Return
             }
             ExecStmt::Randomize(stmt) => {
@@ -2325,8 +2793,17 @@ impl<'a> Engine<'a> {
             ExecStmt::Call(name, args) => {
                 // A user `function` / `task` runs its body (PSS 22.1).
                 if let Some(f) = self.resolve_function(name) {
-                    self.call_user_function(f, args, values);
+                    if !self.report_unavailable_function(&f) {
+                        self.call_user_function(f, args, values);
+                    }
                     return Flow::Normal;
+                }
+                if let Some((receiver, method)) = name.rsplit_once('.') {
+                    let path: Vec<_> = receiver.split('.').map(str::to_string).collect();
+                    if let Some(f) = self.foreign_method(&path, method) {
+                        self.report_unavailable_function(&f);
+                        return Flow::Normal;
+                    }
                 }
                 self.exec_call(name, args, values);
                 Flow::Normal
@@ -2383,31 +2860,26 @@ impl<'a> Engine<'a> {
     /// claim's trait constraints (PSS 24.8.6). A region is a candidate when
     /// every trait the claim constrains matches the region's value; a region
     /// that does not set an attribute is not a candidate for it.
-    fn alloc_claim(&mut self, size: i64, want: &BTreeMap<String, i64>) -> Option<(i64, usize)> {
-        let regions: Vec<(i64, i64, usize)> = self
-            .model
-            .addr_regions
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                want.iter()
-                    .all(|(attr, v)| r.traits.get(attr).map(|rv| rv == v).unwrap_or(false))
-            })
-            .map(|(i, r)| (r.base, r.size, i))
-            .collect();
-        if regions.is_empty() {
+    fn alloc_claim(&mut self, size: i64, alignment: i64, want: &BTreeMap<String, i64>) -> Option<(i64, usize)> {
+        if size <= 0 || !u64::try_from(alignment).ok()?.is_power_of_two() {
             return None;
         }
-        // The cursor is per *region*, and `regions` is the filtered candidate
-        // list, so size it by the whole set or the index can run past the end.
-        while self.claim_cursor.len() < self.model.addr_regions.len() {
-            self.claim_cursor.push(0);
-        }
-        for (base, rsize, region_index) in regions.iter() {
-            let used = self.claim_cursor[*region_index];
-            if used + size <= *rsize {
-                self.claim_cursor[*region_index] = used + size;
-                return Some((base + used, *region_index));
+        self.claim_cursor.resize(self.model.addr_regions.len(), 0);
+        for (index, region) in self.model.addr_regions.iter().enumerate() {
+            if self.nonallocatable_regions.contains(&index)
+                || !want.iter().all(|(attr, v)| region.traits.get(attr) == Some(v))
+            {
+                continue;
+            }
+            let used = self.claim_cursor[index];
+            let Some(start) = region.base.checked_add(used) else { continue };
+            let residue = start.rem_euclid(alignment);
+            let padding = if residue == 0 { 0 } else { alignment - residue };
+            let Some(address) = start.checked_add(padding) else { continue };
+            let Some(end) = used.checked_add(padding).and_then(|n| n.checked_add(size)) else { continue };
+            if end <= region.size && address.checked_add(size).is_some() {
+                self.claim_cursor[index] = end;
+                return Some((address, index));
             }
         }
         None
@@ -2580,6 +3052,27 @@ impl<'a> Engine<'a> {
         }
     }
 
+    fn alloc_region_method(
+        &mut self,
+        receiver: &Path,
+        method: &str,
+        args: &[Expr],
+        values: &mut BTreeMap<String, i64>,
+    ) -> Option<i64> {
+        if args.len() != 1 || receiver.segments.len() != 1
+            || !matches!(method, "add_region" | "add_nonallocatable_region")
+        {
+            return None;
+        }
+        let component = self.model.component(self.exec_component.as_deref()?)?;
+        let field = component.fields.iter().find(|f| f.name == receiver.segments[0])?;
+        let base = field.type_name.split('<').next()?.rsplit("::").next()?;
+        if !matches!(base, "contiguous_addr_space_c" | "transparent_addr_space_c") {
+            return None;
+        }
+        self.alloc_handle(method, args, values)
+    }
+
     /// Allocate an address handle: `add_region`, `add_nonallocatable_region`,
     /// `make_handle_from_claim` and `make_handle_from_handle` (PSS 24.7.1.2,
     /// 24.10.4). Returns the new handle's index.
@@ -2596,16 +3089,18 @@ impl<'a> Engine<'a> {
                     Some(Expr::Path(p)) => p.segments.join("."),
                     _ => return None,
                 };
-                let leaf = region.rsplit('.').next().unwrap_or(&region).to_string();
-                let found = self
-                    .model
-                    .addr_regions
-                    .iter()
-                    .position(|r| r.name == leaf || r.name.ends_with(&format!(".{}", leaf)));
-                let base = found
-                    .map(|i| self.model.addr_regions[i].base)
-                    .or_else(|| values.get(&format!("{}.addr", region)).copied())
-                    .unwrap_or(0);
+                let leaf = region.rsplit('.').next().unwrap_or(&region);
+                let runtime_base = values.get(&format!("{}.addr", region)).copied();
+                let found = self.model.addr_regions.iter().position(|r| {
+                    (r.name == region || r.name == leaf || r.name.ends_with(&format!(".{}", leaf)))
+                        && runtime_base.map_or(true, |base| r.base == base)
+                });
+                let base = runtime_base.or_else(|| found.map(|i| self.model.addr_regions[i].base))?;
+                if name == "add_nonallocatable_region" {
+                    if let Some(index) = found {
+                        self.nonallocatable_regions.insert(index);
+                    }
+                }
                 (base, found.map(|i| i as i64).unwrap_or(0))
             }
             "make_handle_from_claim" => {
@@ -2641,9 +3136,10 @@ impl<'a> Engine<'a> {
             "make_handle_from_claim" | "make_handle_from_handle" => arg(1).unwrap_or(0),
             _ => 0,
         };
+        let absolute = addr.checked_add(offset)?;
         let idx = self.handle_seq;
         self.handle_seq += 1;
-        values.insert(format!("__h.{}.addr", idx), addr + offset);
+        values.insert(format!("__h.{}.addr", idx), absolute);
         // PSS 21.13.7: `addr_value_abs` is a *boolean* — true when the absolute
         // address is available, which it is for a handle inside a transparent
         // region. The address itself is `__h.<n>.addr` (see `addr_value`).
@@ -2838,6 +3334,12 @@ impl<'a> Engine<'a> {
             Some(parts) => parts,
             None => return,
         };
+        if matches!(method, "add_region" | "add_nonallocatable_region") {
+            let receiver = Path::new(recv.split('.').map(str::to_owned).collect());
+            if self.alloc_region_method(&receiver, method, args, values).is_some() {
+                return;
+            }
+        }
         let size_key = format!("{}.size", recv);
         let n = *values.get(&size_key).unwrap_or(&0);
         // The receiver's collection family decides whether a method numbers its
@@ -2985,6 +3487,90 @@ impl<'a> Engine<'a> {
             .join(" ")
     }
 
+    /// Resolve an executing component instance path to its declaration type.
+    fn monitor_scope<'m>(&'m self, component: &'m str) -> Option<&'m str> {
+        let mut path = component.split('.');
+        let mut ty = path.next()?;
+        for instance in path {
+            let comp = self.model.component(ty)?;
+            ty = comp.subcomponents.iter().find(|(name, _)| name == instance)?.1.as_str();
+        }
+        Some(ty)
+    }
+
+    fn find_monitor(&self, scope: Option<&str>, name: &str) -> Option<&crate::ast::Monitor> {
+        if let Some((qualifier, leaf)) = name.rsplit_once("::") {
+            return self.model.monitors.iter().find(|monitor| {
+                monitor.name == leaf && monitor.component.as_deref() == Some(qualifier)
+            });
+        }
+        scope.and_then(|scope| {
+            self.model.monitors.iter().find(|monitor| {
+                monitor.name == name && monitor.component.as_deref() == Some(scope)
+            })
+        }).or_else(|| {
+            self.model.monitors.iter().find(|monitor| monitor.name == name && monitor.component.is_none())
+        })
+    }
+
+    fn match_nested_monitor(
+        &self,
+        monitor: &crate::ast::Monitor,
+        handle: Option<&str>,
+        condition: Option<&Expr>,
+        from: usize,
+        depth: usize,
+        bindings: &mut BTreeMap<String, usize>,
+        matched: &mut Vec<usize>,
+    ) -> Option<(usize, usize)> {
+        // Each traversal is a fresh instance. Child-local handles must not
+        // overwrite equally named handles in the enclosing monitor.
+        let mut checkpoint = from;
+        while checkpoint <= self.steps.len() {
+            let mut inner_bindings = BTreeMap::new();
+            let mut inner_steps = Vec::new();
+            let (start, end) = self.match_monitor(
+                &monitor.pattern, monitor.component.as_deref(), checkpoint, depth + 1,
+                &mut inner_bindings, &mut inner_steps,
+            )?;
+            let begin = inner_steps.iter().copied().min().unwrap_or(start);
+            let mut inner_values = BTreeMap::new();
+            for (name, index) in &inner_bindings {
+                for (field, value) in &self.steps[*index].fields {
+                    inner_values.insert(format!("{name}.{field}"), *value);
+                }
+            }
+            if monitor.constraints.iter().all(|c| {
+                eval_condition_opt(c, &inner_values, self.model, self.seed) == Some(true)
+            }) {
+                let mut inline_values = inner_values.clone();
+                for (name, index) in bindings.iter() {
+                    for (field, value) in &self.steps[*index].fields {
+                        inline_values.insert(format!("{name}.{field}"), *value);
+                    }
+                }
+                if let Some(handle) = handle {
+                    for (field, value) in &inner_values {
+                        inline_values.insert(format!("{handle}.{field}"), *value);
+                    }
+                }
+                if condition.is_none_or(|c| {
+                    eval_condition_opt(c, &inline_values, self.model, self.seed) == Some(true)
+                }) {
+                    if let Some(handle) = handle {
+                        for (name, index) in inner_bindings {
+                            bindings.insert(format!("{handle}.{name}"), index);
+                        }
+                    }
+                    matched.extend(inner_steps);
+                    return Some((begin, end));
+                }
+            }
+            checkpoint = begin.max(checkpoint) + 1;
+        }
+        None
+    }
+
     fn bind_monitor_traversal(
         &self,
         i: usize,
@@ -2994,7 +3580,16 @@ impl<'a> Engine<'a> {
         bindings: &mut BTreeMap<String, usize>,
     ) -> bool {
         let step = &self.steps[i];
-        if step.action != action {
+        let (qualifier, leaf) = action.rsplit_once("::")
+            .map_or((None, action), |(qualifier, leaf)| (Some(qualifier), leaf));
+        if step.unresolved || step.action != leaf
+            || qualifier.is_some_and(|owner| {
+                let actual = self.monitor_scope(&step.component);
+                actual != Some(owner) && !self.model.qual_index.get(action)
+                    .and_then(|key| self.model.actions.get(key))
+                    .is_some_and(|candidate| candidate.name == leaf && candidate.owner.as_deref() == actual)
+            })
+        {
             return false;
         }
         if let Some(cond) = cond {
@@ -3029,6 +3624,7 @@ impl<'a> Engine<'a> {
     fn match_monitor(
         &self,
         pat: &MonStmt,
+        scope: Option<&str>,
         from: usize,
         depth: usize,
         bindings: &mut BTreeMap<String, usize>,
@@ -3041,6 +3637,11 @@ impl<'a> Engine<'a> {
         match pat {
             MonStmt::Empty => Some((from, from)),
             MonStmt::Traverse { action, handle, cond } => {
+                if let Some(monitor) = self.find_monitor(scope, action) {
+                    return self.match_nested_monitor(
+                        monitor, handle.as_deref(), cond.as_ref(), from, depth, bindings, matched,
+                    );
+                }
                 for i in from..end {
                     if self.bind_monitor_traversal(i, action, handle.as_deref(), cond.as_ref(), bindings) {
                         matched.push(i);
@@ -3056,7 +3657,7 @@ impl<'a> Engine<'a> {
             MonStmt::Sequence(items) => {
                 let mut at = from;
                 for it in items {
-                    let (_, next) = self.match_monitor(it, at, depth + 1, bindings, matched)?;
+                    let (_, next) = self.match_monitor(it, scope, at, depth + 1, bindings, matched)?;
                     at = next;
                 }
                 Some((from, at))
@@ -3066,7 +3667,7 @@ impl<'a> Engine<'a> {
             MonStmt::Concat(items) => {
                 let mut at = from;
                 for it in items {
-                    let (start, next) = self.match_monitor(it, at, depth + 1, bindings, matched)?;
+                    let (start, next) = self.match_monitor(it, scope, at, depth + 1, bindings, matched)?;
                     if start != at {
                         return None;
                     }
@@ -3077,7 +3678,7 @@ impl<'a> Engine<'a> {
             MonStmt::Eventually(items) => {
                 let mut at = from;
                 for it in items {
-                    let (_, next) = self.match_monitor(it, at, depth + 1, bindings, matched)?;
+                    let (_, next) = self.match_monitor(it, scope, at, depth + 1, bindings, matched)?;
                     at = next;
                 }
                 Some((from, at))
@@ -3097,6 +3698,11 @@ impl<'a> Engine<'a> {
                         let MonStmt::Traverse { action, handle, cond } = item else {
                             return None;
                         };
+                        // The bounded overlap engine has no duration evidence
+                        // for a nested monitor realization.
+                        if self.find_monitor(scope, action).is_some() {
+                            return None;
+                        }
                         let Some(i) = group.iter().copied().find(|&i| {
                             i >= from && !chosen.contains(&i)
                                 && self.bind_monitor_traversal(
@@ -3133,7 +3739,7 @@ impl<'a> Engine<'a> {
                     for start in from..=self.steps.len() {
                         let mut mine: Vec<usize> = Vec::new();
                         let mut probe_bindings = bindings.clone();
-                        match self.match_monitor(it, start, depth + 1, &mut probe_bindings, &mut mine) {
+                        match self.match_monitor(it, scope, start, depth + 1, &mut probe_bindings, &mut mine) {
                             Some((_, next)) => {
                                 if !sets.iter().any(|prev| prev.iter().any(|s| mine.contains(s))) {
                                     chosen = Some((mine, next));
@@ -3175,7 +3781,7 @@ impl<'a> Engine<'a> {
                     let mut at = from;
                     let mut ok = true;
                     for it in body {
-                        match self.match_monitor(it, at, depth + 1, bindings, matched) {
+                        match self.match_monitor(it, scope, at, depth + 1, bindings, matched) {
                             Some((_, next)) => at = next,
                             None => {
                                 ok = false;
@@ -3190,13 +3796,8 @@ impl<'a> Engine<'a> {
                 None
             }
             MonStmt::MonitorRef(name) => {
-                let inner = self
-                    .model
-                    .monitors
-                    .iter()
-                    .find(|m| &m.name == name)
-                    .map(|m| m.pattern.clone())?;
-                self.match_monitor(&inner, from, depth + 1, bindings, matched)
+                let inner = self.find_monitor(scope, name)?;
+                self.match_nested_monitor(inner, None, None, from, depth, bindings, matched)
             }
             // A monitor constraint does not affect which steps are matched.
             MonStmt::Constraint(_) => Some((from, from)),
@@ -3297,6 +3898,8 @@ impl<'a> Engine<'a> {
         extra: &[Expr],
         bindings: &BTreeMap<String, i64>,
     ) {
+        let foreign_calls_before = self.unavailable_foreign_calls;
+
         // Remember the action so an `exec` `randomize` can re-solve it, and the
         // component so an unqualified function call resolves against its
         // imports (PSS 22.2).
@@ -3309,12 +3912,31 @@ impl<'a> Engine<'a> {
         for (k, v) in bindings {
             pre.insert(k.clone(), *v);
         }
+        // Resolve inputs before solving. Object identity, address, and values
+        // must all refer to the same preceding output. Selecting them after the
+        // solve made inputs look bound while their data was re-randomized.
+        let mut input_records = HashMap::new();
+        let mut input_values = BTreeMap::new();
+        let mut missing_input_prefixes = Vec::new();
+        for f in action.fields.iter().filter(|f| f.kind == FieldKind::Input) {
+            let (record, object) = self.consume(f);
+            if let Some(object) = object {
+                for (key, value) in &object.values {
+                    input_values.insert(format!("{}.{}", f.name, key), *value);
+                }
+            } else {
+                missing_input_prefixes.push(format!("{}.", f.name));
+            }
+            input_records.insert(f.name.clone(), record);
+        }
+        pre.extend(input_values.clone());
         // A `chandle` attribute carries an opaque handle from the start, so it
         // is readable (and comparable) in `exec` before any assignment.
         self.seed_chandles(action, &mut pre);
         for e in action.execs.iter().filter(|e| e.kind == "pre_solve") {
             self.exec_stmts(&e.stmts, &mut pre);
         }
+        pre.extend(input_values.clone());
         let report = solver::solve_with(
             self.model,
             action,
@@ -3331,6 +3953,7 @@ impl<'a> Engine<'a> {
         for (k, v) in &pre {
             solved.entry(k.clone()).or_insert(*v);
         }
+        solved.extend(input_values.clone());
         // Address claims declared on the action are allocated from an address
         // region (PSS 24.8), so the claimed address is visible to `post_solve`
         // and to `make_handle_from_claim`.
@@ -3342,16 +3965,30 @@ impl<'a> Engine<'a> {
                 ));
                 continue;
             }
-            if !self.is_claim_type(&f.type_name) {
+            let intrinsic = self.model.intrinsic_address_claim(&f.type_name);
+            if intrinsic.is_none() && !self.is_claim_type(&f.type_name) {
+                continue;
+            }
+            if intrinsic.is_some() && report.satisfied != report.total {
+                self.warnings.push(format!(
+                    "address claim `{}` not allocated: action constraints are unsatisfied", f.name,
+                ));
                 continue;
             }
             let size = solved.get(&format!("{}.size", f.name)).copied().unwrap_or(64);
+            let alignment = solved.get(&format!("{}.alignment", f.name)).copied().unwrap_or(1);
+            if size <= 0 || !u64::try_from(alignment).is_ok_and(u64::is_power_of_two) {
+                self.warnings.push(format!(
+                    "address claim `{}` has invalid size {} or alignment {}", f.name, size, alignment,
+                ));
+                continue;
+            }
             // Traits the claim requires: `claim.trait.<attr> == k` (PSS 24.8.6).
             let mut want: BTreeMap<String, i64> = BTreeMap::new();
             for c in &action.constraints {
                 collect_trait_equalities(&c.expr, &f.name, &mut want);
             }
-            match self.alloc_claim(size, &want) {
+            match self.alloc_claim(size, alignment, &want) {
                 Some((addr, region_index)) => {
                     solved.insert(format!("{}.addr", f.name), addr);
                     solved.insert(format!("{}.size", f.name), size);
@@ -3387,6 +4024,17 @@ impl<'a> Engine<'a> {
             self.exec_stmts(&e.stmts, &mut solved);
         }
 
+        if self.unavailable_foreign_calls != foreign_calls_before {
+            // No valid stimulus: do not publish outputs or sample coverage.
+            self.record_unresolved_step(&action.name, component, depth, mode, group);
+            return;
+        }
+
+        solved.extend(input_values);
+        // An unresolved input must not present fabricated data as a bound
+        // object's contents. The flow record and warning retain the failure.
+        solved.retain(|key, _| !missing_input_prefixes.iter().any(|prefix| key.starts_with(prefix)));
+
         let mut fields: Vec<(String, i64)> = Vec::new();
         for (k, v) in &solved {
             if k.matches('.').count() <= 1 {
@@ -3409,77 +4057,17 @@ impl<'a> Engine<'a> {
             }
         }
 
-        // Allocate / consume flow objects and claim resources. A flow object
-        // may only be consumed after it has been produced (PSS 13), so inputs
-        // are bound to the earliest unconsumed object of that type produced by
-        // an earlier step.
+        // Publish outputs only after evaluation, so an action cannot consume
+        // itself. Reinsert input records in the original declaration order.
         let mut flow = Vec::new();
         let mut claims = Vec::new();
-        let step_no = self.steps.len();
         for f in &action.fields {
             match f.kind {
-                FieldKind::Output => {
-                    let mut rec = self.allocate(f, &solved, "output");
-                    // With no pool bound, give the object an identity so a later
-                    // input can bind to it. A pool that refused the allocation
-                    // keeps `obj_id: None`.
-                    if rec.obj_id.is_none() && rec.pool.is_none() {
-                        rec.obj_id = Some(self.flow_seq);
-                        self.flow_seq += 1;
-                    }
-                    // Record it as produced only if the allocation succeeded;
-                    // a refused allocation produces nothing to bind to.
-                    if let Some(id) = rec.obj_id {
-                        self.flow_produced
-                            .entry(f.type_name.clone())
-                            .or_default()
-                            .push((step_no, id, false));
-                    }
-                    flow.push(rec);
-                }
+                FieldKind::Output => flow.push(self.allocate(f, &solved)),
                 FieldKind::Input => {
-                    let mut rec = self.consume(f, "input");
-                    // A `stream` is consumed once: the object goes to the first
-                    // input that takes it (PSS 13). A `buffer` may be read by
-                    // several inputs, so it is not marked used up.
-                    let is_stream = self
-                        .lookup_type(&f.type_name)
-                        .map(|t| t.keyword == "stream")
-                        .unwrap_or(false);
-                    let picked = {
-                        let list = self.flow_produced.get_mut(&f.type_name);
-                        match list {
-                            Some(v) => v
-                                .iter_mut()
-                                .find(|(at, _, used)| *at < step_no && !(is_stream && *used))
-                                .map(|entry| {
-                                    if is_stream {
-                                        entry.2 = true;
-                                    }
-                                    entry.1
-                                }),
-                            None => None,
-                        }
-                    };
-                    match picked {
-                        Some(id) => {
-                            if rec.obj_id.is_none() {
-                                rec.obj_id = Some(id);
-                            }
-                        }
-                        None => {
-                            let why = if is_stream {
-                                "has no unconsumed preceding output"
-                            } else {
-                                "has no preceding output"
-                            };
-                            self.warnings.push(format!(
-                                "flow-object ordering: input `{}` of type `{}` {} (PSS 13)",
-                                f.name, f.type_name, why
-                            ));
-                        }
+                    if let Some(record) = input_records.remove(&f.name) {
+                        flow.push(record);
                     }
-                    flow.push(rec);
                 }
                 FieldKind::Lock | FieldKind::Share => {
                     let exclusive = f.kind == FieldKind::Lock;
@@ -3520,122 +4108,143 @@ impl<'a> Engine<'a> {
         });
     }
 
-    /// Allocate an object from the pool bound to the field's type.
-    fn allocate(
-        &mut self,
-        f: &Field,
-        values: &BTreeMap<String, i64>,
-        direction: &'static str,
-    ) -> FlowRecord {
+    /// Publish an output and retain the numeric payload for later traversals.
+    fn allocate(&mut self, f: &Field, values: &BTreeMap<String, i64>) -> FlowRecord {
         let ty = f.type_name.clone();
-        let mut obj_values = BTreeMap::new();
+        let state = self.lookup_type(&ty).is_some_and(|t| t.keyword == "state");
+        let pool_index = self.pool_for_type(&ty);
+        let pool = pool_index.map(|i| self.pools[i].name.clone());
+        let mut record = FlowRecord {
+            field: f.name.clone(),
+            direction: "output",
+            type_name: ty.clone(),
+            pool,
+            obj_id: None,
+            addr: None,
+        };
+        if let Some(i) = pool_index {
+            if let Some(capacity) = self.pools[i].capacity {
+                let need_slot = !state || self.pools[i].instances.is_empty();
+                if need_slot && self.pools[i].instances.len() as i64 >= capacity {
+                    self.warnings.push(format!(
+                        "pool `{}` exhausted ({} objects); allocation of `{}` refused",
+                        self.pools[i].name, capacity, f.name,
+                    ));
+                    return record;
+                }
+            }
+        }
         let prefix = format!("{}.", f.name);
-        for (k, v) in values {
-            if let Some(rest) = k.strip_prefix(&prefix) {
-                obj_values.insert(rest.to_string(), *v);
-            }
-        }
-        let size = obj_values.get("size").copied().unwrap_or(64).max(1);
-        let addr = self.alloc_addr(size);
-        match self.pool_for_type(&ty) {
-            Some(i) => {
-                if let Some(cap) = self.pools[i].capacity {
-                    if self.pools[i].instances.len() as i64 >= cap {
-                        // Pool exhausted: refuse the allocation rather than
-                        // silently over-allocating.
-                        self.warnings.push(format!(
-                            "pool `{}` exhausted ({} objects); allocation of `{}` refused",
-                            self.pools[i].name, cap, f.name
-                        ));
-                        return FlowRecord {
-                            field: f.name.clone(),
-                            direction,
-                            type_name: ty,
-                            pool: Some(self.pools[i].name.clone()),
-                            obj_id: None,
-                            addr: None,
-                        };
-                    }
-                }
+        let data: BTreeMap<String, i64> = values.iter()
+            .filter_map(|(key, value)| key.strip_prefix(&prefix).map(|name| (name.to_owned(), *value)))
+            .collect();
+        let size = data.get("size").copied().unwrap_or(64).max(1);
+        let prior_state = pool_index
+            .filter(|_| state)
+            .and_then(|i| self.pools[i].instances.first());
+        let addr = match prior_state {
+            Some(prior) => prior.addr,
+            None => self.alloc_addr(size),
+        };
+        let object = std::rc::Rc::new(FlowObj { values: data, addr });
+        let id = if let Some(i) = pool_index {
+            if state && !self.pools[i].instances.is_empty() {
+                // A state pool has one live slot. A transition updates that
+                // slot instead of exhausting a one-object pool.
+                self.pools[i].instances[0] = object.clone();
+                0
+            } else {
                 let id = self.pools[i].instances.len();
-                self.pools[i]
-                    .instances
-                    .push(FlowObj { values: obj_values, addr });
-                FlowRecord {
-                    field: f.name.clone(),
-                    direction,
-                    type_name: ty,
-                    pool: Some(self.pools[i].name.clone()),
-                    obj_id: Some(id),
-                    addr,
-                }
+                self.pools[i].instances.push(object.clone());
+                id
             }
-            None => FlowRecord {
-                field: f.name.clone(),
-                direction,
-                type_name: ty,
-                pool: None,
-                obj_id: None,
-                addr,
-            },
+        } else {
+            let id = self.flow_seq;
+            self.flow_seq += 1;
+            id
+        };
+        record.obj_id = Some(id);
+        record.addr = addr;
+        let entries = self.flow_produced.entry(ty).or_default();
+        if state {
+            entries.retain(|entry| entry.record.pool != record.pool);
         }
+        entries.push(ProducedFlow { record: record.clone(), object, used: false });
+        record
     }
 
     /// Allocate `size` bytes (64-byte aligned) from the first region with room.
     fn alloc_addr(&mut self, size: i64) -> Option<i64> {
-        for (cur, end) in self.addr_cursors.iter_mut() {
-            let need = ((size + 63) / 64) * 64;
-            if *cur + need <= *end {
+        let need = (size.checked_add(63)? / 64).checked_mul(64)?;
+        for (index, (cur, end)) in self.addr_cursors.iter_mut().enumerate() {
+            if self.nonallocatable_regions.contains(&index) {
+                continue;
+            }
+            if let Some(next) = cur.checked_add(need).filter(|next| *next <= *end) {
                 let a = *cur;
-                *cur += need;
+                *cur = next;
                 return Some(a);
             }
         }
         None
     }
 
-    /// Consume an object of the field's type from its pool.
-    fn consume(&mut self, f: &Field, direction: &'static str) -> FlowRecord {
+    /// Select one preceding output. A stream is spent when read; a buffer
+    /// can be read repeatedly; a state read observes the most recent write.
+    fn consume(&mut self, f: &Field) -> (FlowRecord, Option<std::rc::Rc<FlowObj>>) {
         let ty = f.type_name.clone();
-        match self.pool_for_type(&ty) {
-            Some(i) => {
-                let avail = self.pools[i].instances.len();
-                if avail == 0 {
-                    self.warnings.push(format!(
-                        "input `{}` of type `{}`: no object available in pool `{}`",
-                        f.name, ty, self.pools[i].name
-                    ));
-                    return FlowRecord {
-                        field: f.name.clone(),
-                        direction,
-                        type_name: ty,
-                        pool: Some(self.pools[i].name.clone()),
-                        obj_id: None,
-                        addr: None,
-                    };
+        let (stream, state) = self.lookup_type(&ty)
+            .map(|t| (t.keyword == "stream", t.keyword == "state"))
+            .unwrap_or_default();
+        let pool_index = self.pool_for_type(&ty);
+        let pool = pool_index.map(|i| self.pools[i].name.clone());
+        if let Some(records) = self.flow_produced.get_mut(&ty) {
+            let mut matching = records.iter_mut().filter(|out| {
+                out.record.pool == pool && !(stream && out.used)
+            });
+            let entry = if state {
+                matching.next_back()
+            } else if let Some(i) = pool_index.filter(|_| !stream) {
+                // Retain the existing implicit pool selection order for
+                // buffers, but attach exactly the object selected this way.
+                let count = matching.count();
+                if count == 0 {
+                    None
+                } else {
+                    let pos = self.pools[i].read_cursor % count;
+                    self.pools[i].read_cursor = self.pools[i].read_cursor.wrapping_add(1);
+                    records.iter_mut().filter(|out| out.record.pool == pool).nth(pos)
                 }
-                let cursor = self.pools[i].read_cursor;
-                let id = cursor % avail;
-                self.pools[i].read_cursor = cursor + 1;
-                let addr = self.pools[i].instances[id].addr;
-                FlowRecord {
-                    field: f.name.clone(),
-                    direction,
-                    type_name: ty,
-                    pool: Some(self.pools[i].name.clone()),
-                    obj_id: Some(id),
-                    addr,
+            } else {
+                matching.next()
+            };
+            if let Some(entry) = entry {
+                if stream {
+                    entry.used = true;
                 }
+                let mut record = entry.record.clone();
+                record.field = f.name.clone();
+                record.direction = "input";
+                return (record, Some(entry.object.clone()));
             }
-            None => FlowRecord {
-                field: f.name.clone(),
-                direction,
-                type_name: ty,
-                pool: None,
-                obj_id: None,
-                addr: None,
-            },
         }
+        let why = if stream {
+            "has no unconsumed preceding output"
+        } else {
+            "has no preceding output"
+        };
+        self.warnings.push(format!(
+            "flow-object ordering: input `{}` of type `{}` {} (PSS 13)",
+            f.name, ty, why,
+        ));
+        (FlowRecord {
+            field: f.name.clone(),
+            direction: "input",
+            type_name: ty,
+            pool,
+            obj_id: None,
+            addr: None,
+        }, None)
     }
 
     fn claim(&mut self, resource: &str, _exclusive: bool) -> usize {

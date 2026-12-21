@@ -1,0 +1,10 @@
+package tp {
+  function int compute(int a) {
+    exec body C = """
+      return ({{a}} * 2);
+    """;
+  }
+}
+component c {
+  action a { int r; exec post_solve { r = tp::compute(21); } };
+};

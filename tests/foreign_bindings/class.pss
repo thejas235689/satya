@@ -1,0 +1,9 @@
+package fp {
+  import class foreign_c {
+    function int get(int a);
+  }
+}
+component c {
+  fp::foreign_c h;
+  action a { int r; exec post_solve { r = h.get(7); } };
+};

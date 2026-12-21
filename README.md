@@ -367,6 +367,11 @@ replace any commercial tool — see [`NOTICE.md`](NOTICE.md). Known limits:
   are kept distinct, but imports are not used to disambiguate an unqualified
   leaf reference — such a name is flagged as ambiguous and the first
   declaration wins.
+* **No automatic foreign solve bindings.** A direct solve-time call to a
+  declared foreign prototype, imported class method, or target-template
+  function is reported as unavailable. The affected leaf action has no
+  concrete stimulus in the trace or JSON. Portable PSS function bodies still
+  execute; target-language template text is retained, not evaluated as PSS.
 * **Unknown types are opaque.** A type not defined in the model (typically from
   a methodology package such as `addr_reg_pkg`) is treated as an opaque handle;
   constraints referring to its fields are not solved.
