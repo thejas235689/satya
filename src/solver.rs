@@ -3225,6 +3225,7 @@ fn expand_field(
                     hi,
                     forbidden: HashSet::new(),
                     allowed,
+                    range_union: None,
                     is_enum: true,
                     decl: None,
                     soft_hi: None,
