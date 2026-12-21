@@ -19,9 +19,14 @@ This is planning evidence, not proof of target runtime wake-up or wait
 ordering. Existing executable exporters do not implement fine-grained
 join runtime scheduling. Standard PSS conformance is not claimed.
 
-The historical proof-slice-2 check for row 34 has two independent test
-defects: it checks step index 1 as if it were always the continuation, and
-it requires `join_none` and `join_first(1)` trace strings to be identical
-despite describing different dependencies. It is left unchanged for
-baseline comparison. The join-dependency regression tests assert the
-separate policies and membership directly.
+The historical row 34 predicate is retained in Git at commit
+`2f35968546314810bf22376b91e85db25446929d`
+(`tests/feature_proof/proof-slice-2.sh`). It assumed fixed continuation
+indices and required `join_none` and `join_first(1)` traces to be identical
+despite testing two different dependencies. The corrected row keeps the
+four original fixtures and verifies the JSON plan against the concrete
+actions, branch and continuation ranges, group membership, policies,
+completion count, and branch selection. An explicit `join_all` reference
+also checks that the continuation follows both branches. Slice 2 uses Python 3 to
+parse the structured JSON for this row. The proof covers planning only;
+it does not certify executable target scheduling semantics.

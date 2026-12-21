@@ -557,19 +557,28 @@ package m15b {
 PSS
 
 cat >"$TMP/m16.pss" <<'PSS'
-package m16 {
-    struct data_s { int v; };
-    component c {
-        action a {
-            data_s  real_obj;
-            ref data_s alias_r;
-            int after;
-            exec pre_solve {
-                real_obj.v = 42;
-                alias_r.v  = 99;
-                after = real_obj.v;
-            }
-        };
+component device_c {
+    int v = 42;
+};
+component pss_top {
+    device_c real_obj;
+    device_c unrelated_obj;
+    function void assign(ref device_c target, int value) {
+        target.v = value;
+    }
+    exec init_up {
+        ref device_c alias_r = real_obj;
+        ref device_c alias_other = unrelated_obj;
+        assign(alias_r, 99);
+        assign(alias_other, 7);
+    }
+    action a {
+        int after;
+        int control;
+        exec pre_solve {
+            after = comp.real_obj.v;
+            control = comp.unrelated_obj.v;
+        }
     };
 };
 PSS
@@ -1040,15 +1049,15 @@ done <"$_tab"
 end
 
 # ---- 16 ref declaration -------------------------------------------------
-# Documented "partial: reference semantics not modelled". A write through the
-# ref must be visible in the referent.
+# PSS 3.1 §7.10/§20.7.3.1: two explicitly bound local component references
+# are written via ref parameters during init_up. The independent control catches
+# alias implementations that lose instance identity and return the last write.
 begin 16 "ref declaration"
 if run m16 a 1; then
-    _after=$(jnum after)
-    [ "$_after" = 99 ] || fail "write through ref alias_r.v=99 left real_obj.v=$_after (write did not propagate)"
-    [ -z "$CFAIL" ] || fail "audit: PARTIAL-OK — documented limitation reproduces"
+    eq after 99
+    eq control 7
 else
-    fail "model rejected: $(err1)"
+    fail "component reference model rejected: $(err1)"
 fi
 end
 

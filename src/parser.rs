@@ -666,6 +666,14 @@ impl Parser {
         if self.at_ident("extend") {
             return self.parse_extend();
         }
+        if self.at_ident("target")
+            && self.peek_at(1).ident().is_some()
+            && (self.peek_at(2).is_ident("function")
+                || (self.peek_at(2).is_ident("static") && self.peek_at(3).is_ident("function")))
+        {
+            self.parse_target_template_function()?;
+            return Ok(Item::Raw("target template function".into()));
+        }
         if self.at_ident("function") || self.at_ident("task") {
             self.parse_function()?;
             return Ok(Item::Raw("function".into()));
@@ -788,12 +796,14 @@ impl Parser {
                     if self.eat_punct(";") {
                         continue;
                     }
-                    if self.at_ident("function") || self.at_ident("task") {
-                        self.parse_function()?;
-                        self.functions.last_mut().unwrap().is_foreign_method = true;
-                        continue;
+                    // Syntax 97 uses a bare function_prototype, without the
+                    // function keyword. Retain the legacy qualified spellings
+                    // as a parser extension.
+                    let is_task = self.at_ident("task");
+                    if self.at_ident("function") || is_task {
+                        self.bump();
                     }
-                    self.skip_braced_or_semicolon();
+                    self.parse_function_tail(is_task, true)?;
                 }
                 self.expect_punct("}")?;
                 self.scope = prior;
@@ -1232,6 +1242,10 @@ impl Parser {
     fn parse_function(&mut self) -> PssResult<()> {
         let is_task = self.at_ident("task");
         self.bump();
+        self.parse_function_tail(is_task, false)
+    }
+
+    fn parse_function_tail(&mut self, is_task: bool, is_foreign_method: bool) -> PssResult<()> {
         if !is_task {
             let _ret = self.parse_type_ref()?;
         }
@@ -1239,6 +1253,9 @@ impl Parser {
         self.declare(&name);
         let mut params = Vec::new();
         let mut ref_param_types = Vec::new();
+        if is_foreign_method && !self.at_punct("(") {
+            return self.err("expected parameter list in an imported class prototype");
+        }
         if self.at_punct("(") {
             self.bump();
             while !self.at_punct(")") && !self.at_eof() {
@@ -1272,6 +1289,9 @@ impl Parser {
             self.expect_punct(")")?;
         }
         let is_prototype = self.eat_punct(";");
+        if is_foreign_method && !is_prototype {
+            return self.err("expected ';' after an imported class prototype");
+        }
         let mut target_templates = Vec::new();
         let body = if !is_prototype && self.at_punct("{") && self.peek_at(1).is_ident("exec") {
             self.bump();
@@ -1300,8 +1320,68 @@ impl Parser {
             body,
             is_prototype,
             target_templates,
-            is_foreign_method: false,
+            is_foreign_method,
             is_task,
+            scope: self.scope.clone(),
+        });
+        Ok(())
+    }
+
+    /// Package/file target-only template (PSS 3.1 §20.6). The current
+    /// C realization supports free void functions with plain int arguments.
+    fn parse_target_template_function(&mut self) -> PssResult<()> {
+        self.expect_ident_named("target")?;
+        let language = self.expect_ident()?;
+        self.eat_ident("static");
+        self.expect_ident_named("function")?;
+        let ret = self.parse_type_ref()?;
+        if ret != TypeRef::simple(Path::simple("void".to_string())) {
+            return Err(PssError::plain("target-template functions must return void (PSS 3.1 §20.6)"));
+        }
+        let name = self.expect_ident()?;
+        self.declare(&name);
+        let mut params = Vec::new();
+        self.expect_punct("(")?;
+        if !self.at_punct(")") {
+            loop {
+                let ty = self.parse_type_ref()?;
+                if ty != TypeRef::simple(Path::simple("int".to_string())) {
+                    return Err(PssError::plain(
+                        "target-template parameter requires an undirected plain int in this supported subset",
+                    ));
+                }
+                let param = self.expect_ident()?;
+                if params.contains(&param) {
+                    return Err(PssError::plain("duplicate target-template parameter"));
+                }
+                params.push(param);
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+        }
+        self.expect_punct(")")?;
+        self.expect_punct("=")?;
+        let body = match self.peek().kind.clone() {
+            TokKind::Str(body) => { self.bump(); body }
+            _ => return Err(PssError::plain("expected a target-template code string")),
+        };
+        self.expect_punct(";")?;
+        self.functions.push(crate::ast::Function {
+            name,
+            ref_param_types: vec![None; params.len()],
+            params,
+            body: Vec::new(),
+            is_prototype: false,
+            target_templates: vec![ExecBlock {
+                kind: "body".into(),
+                lang: Some(language),
+                body,
+                stmts: Vec::new(),
+            }],
+            is_foreign_method: false,
+            // The solve engine never executes target-only code.
+            is_task: true,
             scope: self.scope.clone(),
         });
         Ok(())

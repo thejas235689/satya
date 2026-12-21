@@ -410,17 +410,33 @@ package p61 {
 PSS
 
 cat > "$TMP/m62.pss" <<'PSS'
-package p62 {
-    component c62 {
-        action a1 { rand int v; constraint v in [0..9]; };
-        action a2 { rand int v; constraint v in [0..9]; };
-        action seq_a {
-            activity { constraint sequence { a1, a2 }; do a2; do a1; };
-        };
-        action par_a {
-            activity { parallel { do a1; do a2; }; constraint parallel { a1, a2 }; };
-        };
-    };
+component c {
+  action A {};
+  action B {};
+  action C {};
+  action ordered {
+    A first; B last; C middle;
+    activity {
+      schedule { last; first; middle; }
+      constraint sequence {middle, last};
+      constraint sequence {first, middle};
+    }
+  };
+  action cyclic {
+    A first; B last;
+    activity {
+      schedule { last; first; }
+      constraint sequence {first, last};
+      constraint sequence {last, first};
+    }
+  };
+  action already_ordered {
+    A first; B last;
+    activity {
+      last; first;
+      constraint sequence {first, last};
+    }
+  };
 };
 PSS
 
@@ -882,10 +898,26 @@ d=$(awk '
 verdict 61 "Distribution directive" "$R"
 
 # ------------------------------------------------------------ construct 62 ---
+# §13.2: order direct, otherwise unordered schedule branches, not an already
+# ordered activity. Use the same three scenarios as tests/schedule_sequence.rs.
 R=""
-o=$(run m62 seq_a 1)
+o=$(run m62 ordered 7)
 order=$(printf '%s\n' "$o" | awk '/^ +[0-9]+\. /{print $2}' | tr '\n' ' ')
-[ "$order" = "a1 a2 " ] || add "constraint sequence {a1, a2} ignored: activity lists a2,a1 and the trace keeps [$order]"
+[ "$order" = "A C B " ] || add "unordered schedule: expected transitive A,C,B, got [$order]"
+printf '%s\n' "$o" | grep -Eq '^concrete steps[[:space:]]*:[[:space:]]*3$' ||
+    add "unordered schedule did not produce exactly three concrete steps"
+printf '%s\n' "$o" | grep -Eq '^warnings[[:space:]]*:[[:space:]]*0$' ||
+    add "legal schedule reported a warning"
+o=$(run m62 cyclic 7)
+printf '%s\n' "$o" | grep -Eq '^steps[[:space:]]*:[[:space:]]*0$' ||
+    add "cyclic ordering emitted a schedule"
+printf '%s\n' "$o" | grep -Fq 'cyclic sequence' ||
+    add "cyclic ordering lacked its diagnostic"
+o=$(run m62 already_ordered 7)
+order=$(printf '%s\n' "$o" | awk '/^ +[0-9]+\. /{print $2}' | tr '\n' ' ')
+[ "$order" = "B A " ] || add "an already ordered activity was reversed: [$order]"
+printf '%s\n' "$o" | grep -Eq '^concrete steps[[:space:]]*:[[:space:]]*2$' ||
+    add "already-ordered activity did not preserve both concrete steps"
 verdict 62 "scheduling constraint statement" "$R"
 
 # ------------------------------------------------------------ construct 63 ---

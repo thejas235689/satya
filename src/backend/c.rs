@@ -9,7 +9,7 @@ use super::{pick_body, Backend};
 use super::BackendOptions;
 use crate::ast::{ExecStmt, Expr};
 use crate::engine::{Scenario, Step, StepMode};
-use crate::error::PssResult;
+use crate::error::{PssError, PssResult};
 use crate::ir::{Action, Field, FieldKind, Model, TypeCategory};
 
 pub struct CBackend;
@@ -63,6 +63,8 @@ impl Backend for CBackend {
             s.push('\n');
         }
 
+        emit_target_templates(&mut s, model)?;
+
         // Actions used by the schedule.
         let mut emitted: Vec<String> = Vec::new();
         for step in &scenario.steps {
@@ -71,7 +73,7 @@ impl Backend for CBackend {
             }
             emitted.push(step.action.clone());
             if let Some(action) = model.action(&step.action) {
-                emit_action(&mut s, model, action, step);
+                emit_action(&mut s, model, action, step)?;
             }
         }
 
@@ -111,8 +113,65 @@ impl Backend for CBackend {
     }
 }
 
-fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) {
-    let _ = step;
+fn target_template_name(function: &crate::ast::Function) -> String {
+    let key = match &function.scope {
+        Some(scope) => format!("{}::{}", scope, function.name),
+        None => function.name.clone(),
+    };
+    let mut name = "satya_target_".to_string();
+    // Encode rather than replace punctuation: pkg_A::X and pkg::A_X
+    // must not collapse to the same C name.
+    for byte in key.bytes() {
+        name.push_str(&format!("{:02x}", byte));
+    }
+    name
+}
+
+fn render_target_template(function: &crate::ast::Function, body: &str) -> PssResult<String> {
+    let mut result = String::new();
+    let mut rest = body;
+    while let Some((before, next)) = rest.split_once("{{") {
+        result.push_str(before);
+        let (param, tail) = next.split_once("}}")
+            .ok_or_else(|| PssError::plain("unterminated C target-template parameter"))?;
+        let position = function.params.iter().position(|name| name == param.trim())
+            .ok_or_else(|| PssError::plain(format!(
+                "unsupported C target-template expression `{}`; expected a parameter name",
+                param.trim(),
+            )))?;
+        result.push_str(&format!("(satya_arg_{})", position));
+        rest = tail;
+    }
+    result.push_str(rest);
+    Ok(result)
+}
+
+fn emit_target_templates(s: &mut String, model: &Model) -> PssResult<()> {
+    let mut names: Vec<_> = model.functions.keys().collect();
+    names.sort();
+    for key in names {
+        let function = &model.functions[key];
+        if !function.is_task || function.is_foreign_method {
+            continue;
+        }
+        if let Some(block) = function.target_templates.iter().find(|block| {
+            block.lang.as_deref().is_some_and(|lang| lang.eq_ignore_ascii_case("c"))
+        }) {
+            let args = if function.params.is_empty() {
+                "void".to_string()
+            } else {
+                (0..function.params.len())
+                    .map(|i| format!("long long satya_arg_{}", i))
+                    .collect::<Vec<_>>().join(", ")
+            };
+            s.push_str(&format!("static void {}({}) {{\n{}\n}}\n\n",
+                target_template_name(function), args, render_target_template(function, &block.body)?));
+        }
+    }
+    Ok(())
+}
+
+fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) -> PssResult<()> {
     s.push_str(&format!("/* ---- action: {} ---- */\n", action.name));
     s.push_str("typedef struct {\n");
     let mut any = false;
@@ -155,7 +214,7 @@ fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) {
     let field_names: Vec<String> = action.fields.iter().map(|f| f.name.clone()).collect();
     if let Some(exec) = pick_body(action, &["c", "cpp"]) {
         for st in &exec.stmts {
-            emit_exec_stmt(s, st, "    ", &field_names);
+            emit_exec_stmt(s, st, "    ", &field_names, model, &step.component)?;
         }
         // `exec body C = """..."""` — target code, passed through verbatim.
         // A braced body is translated statement by statement above, so the raw
@@ -174,6 +233,7 @@ fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) {
         }
     }
     s.push_str("}\n\n");
+    Ok(())
 }
 
 fn emit_step(step: &Step, indent: &str) -> String {
@@ -242,7 +302,9 @@ fn emit_step(step: &Step, indent: &str) -> String {
     s
 }
 
-fn emit_exec_stmt(s: &mut String, st: &ExecStmt, indent: &str, fields: &[String]) {
+fn emit_exec_stmt(
+    s: &mut String, st: &ExecStmt, indent: &str, fields: &[String], model: &Model, component: &str,
+) -> PssResult<()> {
     match st {
         ExecStmt::RefDecl { name, .. } => {
             s.push_str(&format!("{}/* ref {}: target lowering is not supported */\n", indent, name));
@@ -276,23 +338,36 @@ fn emit_exec_stmt(s: &mut String, st: &ExecStmt, indent: &str, fields: &[String]
         }
         ExecStmt::Call(name, args) => {
             let a: Vec<String> = args.iter().map(|x| c_expr_self(x, fields)).collect();
-            s.push_str(&format!(
-                "{}/* foreign call: {}({}) */\n",
-                indent,
-                name,
-                a.join(", ")
-            ));
+            let (target, _) = model.resolve_function(Some(component), name);
+            if let Some(function) = target.filter(|f| f.is_task && !f.target_templates.is_empty()) {
+                if !function.target_templates.iter().any(|block| {
+                    block.lang.as_deref().is_some_and(|lang| lang.eq_ignore_ascii_case("c"))
+                }) {
+                    return Err(PssError::plain(format!(
+                        "target-template function `{}` has no C implementation", name,
+                    )));
+                }
+                if a.len() != function.params.len() {
+                    return Err(PssError::plain(format!(
+                        "target-template function `{}` expects {} arguments, got {}",
+                        name, function.params.len(), a.len(),
+                    )));
+                }
+                s.push_str(&format!("{}{}({});\n", indent, target_template_name(function), a.join(", ")));
+            } else {
+                s.push_str(&format!("{}/* foreign call: {}({}) */\n", indent, name, a.join(", ")));
+            }
         }
         ExecStmt::If(c, then, els) => {
             s.push_str(&format!("{}if ({}) {{\n", indent, c_expr_self(c, fields)));
             for st in then {
-                emit_exec_stmt(s, st, &format!("{}    ", indent), fields);
+                emit_exec_stmt(s, st, &format!("{}    ", indent), fields, model, component)?;
             }
             s.push_str(&format!("{}}}", indent));
             if !els.is_empty() {
                 s.push_str(" else {\n");
                 for st in els {
-                    emit_exec_stmt(s, st, &format!("{}    ", indent), fields);
+                    emit_exec_stmt(s, st, &format!("{}    ", indent), fields, model, component)?;
                 }
                 s.push_str(&format!("{}}}", indent));
             }
@@ -305,14 +380,14 @@ fn emit_exec_stmt(s: &mut String, st: &ExecStmt, indent: &str, fields: &[String]
                 c_expr_self(count, fields)
             ));
             for b in body {
-                emit_exec_stmt(s, b, &format!("{}    ", indent), fields);
+                emit_exec_stmt(s, b, &format!("{}    ", indent), fields, model, component)?;
             }
             s.push_str(&format!("{}}}\n", indent));
         }
         ExecStmt::RepeatWhile { body, cond } => {
             s.push_str(&format!("{}do {{\n", indent));
             for b in body {
-                emit_exec_stmt(s, b, &format!("{}    ", indent), fields);
+                emit_exec_stmt(s, b, &format!("{}    ", indent), fields, model, component)?;
             }
             s.push_str(&format!(
                 "{}}} while ({});\n",
@@ -328,7 +403,7 @@ fn emit_exec_stmt(s: &mut String, st: &ExecStmt, indent: &str, fields: &[String]
                 n = c_expr_self(iter, fields)
             ));
             for b in body {
-                emit_exec_stmt(s, b, &format!("{}    ", indent), fields);
+                emit_exec_stmt(s, b, &format!("{}    ", indent), fields, model, component)?;
             }
             s.push_str(&format!("{}}}\n", indent));
         }
@@ -348,7 +423,7 @@ fn emit_exec_stmt(s: &mut String, st: &ExecStmt, indent: &str, fields: &[String]
                     None => s.push_str(&format!("{}  default: {{\n", indent)),
                 }
                 for b in body {
-                    emit_exec_stmt(s, b, &format!("{}      ", indent), fields);
+                    emit_exec_stmt(s, b, &format!("{}      ", indent), fields, model, component)?;
                 }
                 s.push_str(&format!("{}    break; }}\n", indent));
             }
@@ -362,6 +437,7 @@ fn emit_exec_stmt(s: &mut String, st: &ExecStmt, indent: &str, fields: &[String]
         }
         ExecStmt::Raw(_) => {}
     }
+    Ok(())
 }
 
 /// Render an expression for use inside an action function, prefixing field
