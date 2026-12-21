@@ -16,6 +16,49 @@ python3 tools/pss_corpus_check.py pss-corpus ./target/release/satya
 
 The tool exits non-zero if any bucket misses its expectation, so it can gate CI.
 
+## Native runtime gate
+
+Satya's opt-in `run` command executes supported PSS bodies locally. The
+**External PSS runtime checks** CI job invokes the upstream checker against a
+fixed set of 20 instrumented models covering trace formatting, scalar fields,
+arithmetic, conditionals and loops. It passes their PSS sources,
+root and seed to Satya, gives the checker the native output unchanged, and
+requires exactly one passing run for each selected test. No parse-only result
+can satisfy this gate. The CI artifact includes the raw logs, JSON verdicts
+and HTML report.
+
+Reproduce that gate with Python 3.12 in a virtual environment and a built Satya
+binary:
+
+```sh
+git clone https://github.com/psstools/pss-corpus.git upstream-pss-corpus
+git -C upstream-pss-corpus checkout c8d5f37400fa77fde22a1a52455936f990c142a1
+python -m pip install 'z3-solver==4.15.4.0'
+python -m pip install --no-deps ./upstream-pss-corpus/checker
+cargo build --locked --release
+python tools/pss_corpus_runtime_gate.py upstream-pss-corpus \
+  target/release/satya satya-runtime-results
+```
+
+To explore the entire executable tier instead of the required subset:
+
+```sh
+SATYA_BIN="$PWD/target/release/satya" \
+  pss-corpus --root upstream-pss-corpus/compliance run \
+  --adapter "python tools/pss_corpus_runtime_adapter.py" \
+  --out satya-runtime-full
+```
+
+A green job is evidence for the selected external cases only. The pinned
+upstream models are unchanged. This is not a full L0 trust result or a PSS 3.1
+conformance result. Native runtime and adapter gaps include unsupported
+procedural constructs and source-located compile-error classification for
+negative cases. The native interpreter runs only sequential scenarios with
+supported scalar statements and bounded loops; it does not execute target-
+language code, host calls, or parallel synchronization. In particular, the
+checker results do not establish integer-width propagation or full PSS
+procedure semantics. A failed invocation is never treated as `ok`.
+
 ## Current result
 
 ```
@@ -55,8 +98,8 @@ by `tests/feature_proof/run_all.sh`, which on the v0.75.0 build reports **128
 pass / 34 fail over 162 checks**.
 
 The compliance tier is the sharpest case of the same distinction, and it is
-worth stating in one line: its 114 files parse, and **not one of its 113 tests
-can be checked**, because the tier is judged on a run and the trace it needs is
+worth stating in one line: its 114 files parse, and **none of its 113 runtime tests
+could be checked on that baseline**, because the tier is judged on a run and the trace it needs is
 emitted from `exec body` blocks Satya never executes. A parse figure that reads
 as conformance is exactly the failure mode this document exists to avoid.
 
@@ -122,7 +165,7 @@ path was prepended. Every message in this exercise read
 `expected ']', found '::'` with no indication of where. Now they say
 `(line 86, col 44)`.
 
-## The executable (compliance) tier — parse-level only, and uncheckable
+## Historical baseline for the executable (compliance) tier
 
 `compliance/` is the corpus's second tier: instrumented PSS plus legality
 models, written against **PSS 3.1**, with a checker that judges a tool's **run**.
@@ -133,13 +176,13 @@ It has no manifest entry.
 ```
 
 **That 114/114 is a parse count and must not be read as conformance.** The tier
-is executable by design, and Satya cannot be executed against it:
+is executable by design, but the v0.75.0 baseline could not run it:
 
 * Each test is instrumented PSS whose scenario reports itself as
   `message(NONE, "@@PSS-TRACE …")` lines — written **inside `exec body`** — plus
   a `test.json` legality oracle. The checker pulls those trace records out of the
   tool's log and decides whether they describe a legal execution.
-* **Satya never executes `exec body`.** It runs `pre_solve`, `post_solve`,
+* **That baseline did not execute `exec body`.** It ran `pre_solve`, `post_solve`,
   `pre_body`, `init_up` and `init_down`, but an `exec body { … }` block is only
   translated into the C and UVM realizations, never run. So it emits **no
   `@@PSS-TRACE` lines at all**: solving all 113 oracle-bearing tests on the
@@ -223,8 +266,7 @@ Three more defects, none of which the corpus alone exposed:
 judged on whether it parses (or, for `pathological/`, is correctly rejected), not
 on what the accepted constructs then do. The compliance tier's own expectation is
 a run, and it is not met: 108 of its 113 tests have no checkable expectation and
-the 5 that do are all accepted rather than rejected — see *The executable
-(compliance) tier* above. For behaviour, the figure is
+the 5 that do are all accepted rather than rejected — see the historical baseline above. For behaviour, the figure is
 `tests/feature_proof/run_all.sh`: **128 pass / 34 fail over 162 checks** on the
 v0.75.0 build. The last pathological file,
 `unclosed_mustache.pss`, contains an unclosed `{{` template expression in

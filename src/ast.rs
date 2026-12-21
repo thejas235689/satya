@@ -173,7 +173,7 @@ pub enum ExecStmt {
     /// `int t = 7;` — a declaration inside an exec body (PSS 22.5). It scopes a
     /// local to the enclosing block. Without its own node it parsed as an
     /// assignment, so `int t = 7;` overwrote the component field `t`.
-    Decl { name: String, init: Option<Expr> },
+    Decl { name: String, init: Option<Expr>, scalar_type: Option<TypeRef> },
     /// A PSS local entity reference; unlike a scalar, it carries identity.
     RefDecl { name: String, ty: TypeRef, init: Option<Expr> },
     /// `f(a, b);`

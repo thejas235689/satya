@@ -45,3 +45,44 @@ jobs:
 
       - name: List the realizations
         run: cargo run --release -- backends
+
+  external-runtime:
+    name: External PSS runtime checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the pinned upstream corpus
+        uses: actions/checkout@v4
+        with:
+          repository: psstools/pss-corpus
+          ref: c8d5f37400fa77fde22a1a52455936f990c142a1
+          path: upstream-pss-corpus
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Satya and install the upstream checker
+        run: |
+          cargo build --locked --release
+          python -m pip install "z3-solver==4.15.4.0"
+          python -m pip install --no-deps ./upstream-pss-corpus/checker
+
+      - name: Require selected upstream runtime cases
+        run: |
+          python tools/pss_corpus_runtime_gate.py upstream-pss-corpus \
+            target/release/satya satya-runtime-results
+
+      - name: Save native traces and checker verdicts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: satya-runtime-corpus
+          path: satya-runtime-results/
+          if-no-files-found: warn
