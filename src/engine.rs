@@ -198,6 +198,16 @@ struct ResourceState {
     next: usize,
 }
 
+#[derive(Clone)]
+enum ExecBinding {
+    Scalar,
+    Reference {
+        ty: String,
+        /// Instance segments relative to the top component, not its type name.
+        instance: Option<Vec<String>>,
+    },
+}
+
 struct Engine<'a> {
     model: &'a Model,
     seed: u64,
@@ -212,6 +222,8 @@ struct Engine<'a> {
     /// value they shadowed. Restored when the block ends, so a local never
     /// leaks into the component field of the same name.
     decl_scopes: Vec<Vec<(String, Option<i64>)>>,
+    exec_bindings: Vec<HashMap<String, ExecBinding>>,
+    in_component_init: bool,
     /// Action-handle *arrays* in scope, innermost last: `(name, bound)` for a
     /// field like `c::t xs[2];`. Such a field has a declared extent but no
     /// `.size` entry (the solver records sizes only for arrays it owns), so
@@ -492,6 +504,8 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
         warnings: Vec::new(),
         handle_scopes: Vec::new(),
         decl_scopes: Vec::new(),
+        exec_bindings: Vec::new(),
+        in_component_init: false,
         handle_array_scopes: Vec::new(),
         group_counter: 0,
         overlap_starts: Vec::new(),
@@ -548,7 +562,9 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
     // `pre_solve`, `init_down` top-down and `init_up` bottom-up (PSS 22.1).
     if let Some(t) = &top {
         let mut visited = Vec::new();
+        eng.in_component_init = true;
         eng.run_component_inits(t, &mut visited);
+        eng.in_component_init = false;
     }
 
     let action = model.find_action(top.as_deref(), root_action).cloned();
@@ -1873,6 +1889,7 @@ impl<'a> Engine<'a> {
     /// and `return` propagate out of loops.
     fn exec_stmts(&mut self, stmts: &[ExecStmt], values: &mut BTreeMap<String, i64>) -> Flow {
         self.decl_scopes.push(Vec::new());
+        self.exec_bindings.push(HashMap::new());
         let flow = {
             let mut f = Flow::Normal;
             for st in stmts {
@@ -1900,7 +1917,74 @@ impl<'a> Engine<'a> {
                 }
             }
         }
+        self.exec_bindings.pop();
         flow
+    }
+
+    fn exec_binding(&self, name: &str) -> Option<&ExecBinding> {
+        self.exec_bindings.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn component_at(&self, instance: &[String]) -> Option<&crate::ir::Component> {
+        let mut component = self.model.components.get(self.model.top.as_deref()?)?;
+        for part in instance {
+            let (_, ty) = component.subcomponents.iter().find(|(name, _)| name == part)?;
+            component = self.model.components.get(ty)?;
+        }
+        Some(component)
+    }
+
+    // This subset intentionally models references to named child components
+    // of the top context, not action/flow objects or component arrays.
+    fn component_ref_instance(&mut self, ty: &str, init: Option<&Expr>) -> Option<Vec<String>> {
+        let Some(init) = init else { return None };
+        if matches!(init, Expr::Int(0)) {
+            return None;
+        }
+        if let Expr::Path(path) = init {
+            let segs = &path.segments;
+            if segs.as_slice() == ["null"] {
+                return None;
+            }
+            if let [name] = segs.as_slice() {
+                if let Some(ExecBinding::Reference { ty: previous, instance }) = self.exec_binding(name) {
+                    if previous == ty {
+                        return instance.clone();
+                    }
+                }
+            }
+            if self.exec_component.as_deref() == self.model.top.as_deref() {
+                let candidate = if segs.first().map(String::as_str) == Some("comp") {
+                    &segs[1..]
+                } else {
+                    &segs[..]
+                };
+                if !candidate.is_empty()
+                    && self.component_at(candidate).is_some_and(|c| c.name == ty)
+                {
+                    return Some(candidate.to_vec());
+                }
+            }
+        }
+        self.warnings.push(format!("unsupported or incompatible initializer for ref {}", ty));
+        None
+    }
+
+    fn ref_member_key(&self, path: &Path) -> Option<Result<String, String>> {
+        let (name, rest) = path.segments.split_first()?;
+        let ExecBinding::Reference { instance, .. } = self.exec_binding(name)? else {
+            return None;
+        };
+        let Some(instance) = instance else {
+            return Some(Err(format!("cannot dereference null ref {}", name)));
+        };
+        let [field] = rest else {
+            return Some(Err(format!("unsupported ref member path {}", path)));
+        };
+        if !self.component_at(instance).is_some_and(|c| c.fields.iter().any(|f| &f.name == field)) {
+            return Some(Err(format!("unresolved component member through ref {}", path)));
+        }
+        Some(Ok(format!("comp.{}.{}", instance.join("."), field)))
     }
 
     /// Run a user `function` / `task` body (PSS 22.1), binding its parameters
@@ -1992,17 +2076,28 @@ impl<'a> Engine<'a> {
         values: &mut BTreeMap<String, i64>,
     ) -> Option<i64> {
         let mut saved: Vec<(String, Option<i64>)> = Vec::new();
+        let mut bindings = HashMap::new();
         for (i, p) in f.params.iter().enumerate() {
             saved.push((p.clone(), values.get(p).copied()));
-            let v = args
-                .get(i)
-                .and_then(|a| eval_value(a, values, self.model, self.seed))
-                .unwrap_or(0);
-            values.insert(p.clone(), v);
+            if let Some(Some(ty)) = f.ref_param_types.get(i) {
+                let ty = ty.name();
+                let instance = self.component_ref_instance(&ty, args.get(i));
+                bindings.insert(p.clone(), ExecBinding::Reference { ty, instance });
+                values.remove(p);
+            } else {
+                bindings.insert(p.clone(), ExecBinding::Scalar);
+                let v = args
+                    .get(i)
+                    .and_then(|a| eval_value(a, values, self.model, self.seed))
+                    .unwrap_or(0);
+                values.insert(p.clone(), v);
+            }
         }
+        self.exec_bindings.push(bindings);
         self.ret_value = None;
         let _ = self.exec_stmts(&f.body, values);
         let ret = self.ret_value.take();
+        self.exec_bindings.pop();
         for (p, old) in saved {
             match old {
                 Some(v) => {
@@ -2320,7 +2415,18 @@ impl<'a> Engine<'a> {
 
     fn exec_one(&mut self, st: &ExecStmt, values: &mut BTreeMap<String, i64>) -> Flow {
         match st {
+            ExecStmt::RefDecl { name, ty, init } => {
+                let ty = ty.name();
+                let instance = self.component_ref_instance(&ty, init.as_ref());
+                if let Some(scope) = self.exec_bindings.last_mut() {
+                    scope.insert(name.clone(), ExecBinding::Reference { ty, instance });
+                }
+                Flow::Normal
+            }
             ExecStmt::Decl { name, init } => {
+                if let Some(scope) = self.exec_bindings.last_mut() {
+                    scope.insert(name.clone(), ExecBinding::Scalar);
+                }
                 // Record what this shadows so the block can restore it, then
                 // evaluate the initialiser into the local.
                 let prior = values.get(name).copied();
@@ -2343,7 +2449,53 @@ impl<'a> Engine<'a> {
                 Flow::Normal
             }
             ExecStmt::Assign(path, rhs) => {
-                let base = path.segments.join(".");
+                // A direct reference assignment rebinds the local handle. A
+                // member assignment below updates the object it designates.
+                if let [name] = path.segments.as_slice() {
+                    if let Some(ExecBinding::Reference { ty, .. }) = self.exec_binding(name).cloned() {
+                        let instance = self.component_ref_instance(&ty, Some(rhs));
+                        if let Some(scope) = self.exec_bindings.iter_mut().rev().find(|s| s.contains_key(name)) {
+                            scope.insert(name.clone(), ExecBinding::Reference { ty, instance });
+                        }
+                        return Flow::Normal;
+                    }
+                }
+                let base = match self.ref_member_key(path) {
+                    Some(Ok(key)) if self.in_component_init => key,
+                    Some(Ok(_)) => {
+                        self.warnings.push("writing a component reference is only supported during component initialization".into());
+                        return Flow::Normal;
+                    }
+                    Some(Err(reason)) => {
+                        self.warnings.push(reason);
+                        return Flow::Normal;
+                    }
+                    None => path.segments.join("."),
+                };
+                // Keep the normal expression evaluator unchanged. A direct
+                // alias-member read deliberately uses the exact instance key,
+                // never its permissive leaf-name fallback.
+                let rhs_value;
+                let rhs = if let Expr::Path(source) = rhs {
+                    match self.ref_member_key(source) {
+                        Some(Ok(key)) => {
+                            if let Some(value) = values.get(&key) {
+                                rhs_value = Expr::Int(*value);
+                                &rhs_value
+                            } else {
+                                self.warnings.push(format!("ref member {} has no evaluated value", source));
+                                return Flow::Normal;
+                            }
+                        }
+                        Some(Err(reason)) => {
+                            self.warnings.push(reason);
+                            return Flow::Normal;
+                        }
+                        None => rhs,
+                    }
+                } else {
+                    rhs
+                };
                 if self.report_unavailable_expr(rhs) {
                     values.remove(&base);
                     self.strings.remove(&base);

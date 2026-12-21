@@ -174,6 +174,8 @@ pub enum ExecStmt {
     /// local to the enclosing block. Without its own node it parsed as an
     /// assignment, so `int t = 7;` overwrote the component field `t`.
     Decl { name: String, init: Option<Expr> },
+    /// A PSS local entity reference; unlike a scalar, it carries identity.
+    RefDecl { name: String, ty: TypeRef, init: Option<Expr> },
     /// `f(a, b);`
     Call(String, Vec<Expr>),
     /// `if (cond) { .. } else { .. }`
@@ -213,6 +215,8 @@ pub struct Function {
     pub name: String,
     /// Parameter names, bound positionally from the call's arguments.
     pub params: Vec<String>,
+    /// Parameter positions with reference semantics, parallel to `params`.
+    pub ref_param_types: Vec<Option<TypeRef>>,
     pub body: Vec<ExecStmt>,
     /// A prototype has no portable implementation, unlike an empty body.
     pub is_prototype: bool,

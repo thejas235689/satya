@@ -1238,27 +1238,31 @@ impl Parser {
         let name = self.expect_ident()?;
         self.declare(&name);
         let mut params = Vec::new();
+        let mut ref_param_types = Vec::new();
         if self.at_punct("(") {
             self.bump();
             while !self.at_punct(")") && !self.at_eof() {
                 if self.eat_punct(",") {
                     continue;
                 }
+                let mut is_ref = false;
                 // Qualifiers on a parameter: `const`, `ref`, `input`, `output`.
                 while self.at_ident("ref")
                     || self.at_ident("const")
                     || self.at_ident("input")
                     || self.at_ident("output")
                 {
+                    is_ref |= self.at_ident("ref");
                     self.bump();
                 }
-                let _ty = self.parse_type_ref()?;
+                let ty = self.parse_type_ref()?;
                 // A variadic parameter: `int... args` — the lexer gives `..`
                 // followed by `.`, so both parts are consumed.
                 if self.eat_punct("..") {
                     let _ = self.eat_punct(".");
                 }
                 params.push(self.expect_ident()?);
+                ref_param_types.push(is_ref.then_some(ty));
                 // A parameter may carry a default (`int v = 3`), which is
                 // skipped: a call binds positionally.
                 if self.eat_punct("=") {
@@ -1292,6 +1296,7 @@ impl Parser {
         self.functions.push(crate::ast::Function {
             name,
             params,
+            ref_param_types,
             body,
             is_prototype,
             target_templates,
@@ -2115,6 +2120,17 @@ impl Parser {
                 Vec::new()
             };
             return Some(ExecStmt::If(cond, then, els));
+        }
+        if self.eat_ident("ref") {
+            let ty = self.parse_type_ref().ok()?;
+            let name = self.expect_ident().ok()?;
+            let init = if self.eat_punct("=") {
+                Some(self.parse_expr(0).ok()?)
+            } else {
+                None
+            };
+            self.exec_semi();
+            return Some(ExecStmt::RefDecl { name, ty, init });
         }
         // A declaration: `<type> name;` or `<type> name = expr;` (PSS 22.5).
         // Without this it parsed as an assignment to a field of the same name,
