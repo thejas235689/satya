@@ -1234,6 +1234,19 @@ fn solve_impl(
     }
     let (mut constraints, mut soft_constraints, forall_unevaluated) =
         collect_constraints(model, action, &vars, extra, allow_soft);
+    // Preserve Satya's historical fixture defaults only when the corresponding
+    // intrinsic claim field has no model constraint or explicit pre-solve binding.
+    for (name, alignment) in address_claim_parameters(model, action) {
+        let Some(domain) = vars.get_mut(&name) else { continue };
+        if let Some(bound) = bindings.get(&name) {
+            if let Some(allowed) = &mut domain.allowed {
+                allowed.retain(|v| v == bound);
+            }
+        } else if !constraints.iter().chain(&soft_constraints).any(|expr| references_path(expr, &name)) {
+            let default = if alignment { 1 } else { 64 };
+            domain.intersect_interval(default, default);
+        }
+    }
     let directives = take_directives(&mut constraints, &env);
     // Soft atoms come after the hard ones, so `soft_from` marks where they
     // begin and a failure past it is a dropped preference, not an error.
@@ -3037,11 +3050,63 @@ pub fn variables_for(model: &Model, action: &Action) -> BTreeMap<String, Domain>
     collect_variables(model, action)
 }
 
+fn address_claim_parameters(model: &Model, action: &Action) -> Vec<(String, bool)> {
+    let mut params = Vec::new();
+    for field in &action.fields {
+        if field.array.is_some() {
+            continue;
+        }
+        if let Some(has_alignment) = model.intrinsic_address_claim(&field.type_name) {
+            params.push((format!("{}.size", field.name), false));
+            if has_alignment {
+                params.push((format!("{}.alignment", field.name), true));
+            }
+        }
+    }
+    params
+}
+
+fn references_path(expr: &Expr, name: &str) -> bool {
+    let has = |e| references_path(e, name);
+    match expr {
+        Expr::Path(path) => path.segments.join(".") == name,
+        Expr::Unary(_, value) | Expr::Cast(_, value) => has(value),
+        Expr::Binary(_, left, right) | Expr::Range(left, right) | Expr::Index(left, right) => {
+            has(left) || has(right)
+        }
+        Expr::Ternary(a, b, c) | Expr::InRange(a, b, c) | Expr::Slice(a, b, c) => {
+            has(a) || has(b) || has(c)
+        }
+        Expr::Call(_, args) | Expr::List(args) => args.iter().any(|arg| has(arg)),
+        Expr::Method(recv, _, args) | Expr::InSet(recv, args) => {
+            has(recv) || args.iter().any(|arg| has(arg))
+        }
+        Expr::Foreach { iter, body, .. } => has(iter) || has(body),
+        _ => false,
+    }
+}
+
 fn collect_variables(model: &Model, action: &Action) -> BTreeMap<String, Domain> {
     let mut out = BTreeMap::new();
     let mut visited: Vec<String> = Vec::new();
     for f in &action.fields {
         expand_field(model, f, "", 0, &mut visited, &mut out);
+    }
+    for (name, alignment) in address_claim_parameters(model, action) {
+        let allowed = alignment.then(|| (0..63).map(|bit| 1_i64 << bit).collect());
+        let hi = if alignment { 1_i64 << 62 } else { DEFAULT_INT_MAX };
+        out.entry(name).or_insert(Domain {
+            lo: 1,
+            hi,
+            forbidden: HashSet::new(),
+            allowed,
+            range_union: None,
+            is_enum: false,
+            decl: Some((1, i64::MAX)),
+            soft_hi: (!alignment).then_some(i64::MAX),
+            unsigned: false,
+            empty: false,
+        });
     }
     // A component's own `rand` attributes are part of the scenario state, so an
     // action that runs in that component randomises them too. They used to be

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
-use crate::error::PssResult;
+use crate::error::{PssError, PssResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldKind {
@@ -345,6 +345,25 @@ impl Model {
         name.to_string()
     }
 
+    /// Recognize address-claim types with solver-supplied numeric fields.
+    /// Some older models spell the contiguous claim type with a prefix.
+    pub(crate) fn intrinsic_address_claim(&self, ty: &str) -> Option<bool> {
+        let mut cur = ty;
+        for _ in 0..8 {
+            let raw = cur.split('<').next().unwrap_or(cur);
+            match raw.rsplit("::").next()? {
+                "addr_claim_base_s" => return Some(false),
+                "addr_claim_s" | "contiguous_addr_claim_s" | "transparent_addr_claim_s" => {
+                    return Some(true);
+                }
+                _ => {}
+            }
+            cur = self.types.get(&self.resolve(cur)).or_else(|| self.types.get(&self.resolve(raw)))?
+                .base.as_deref()?;
+        }
+        None
+    }
+
     /// The leaf (display) name of a type key.
     pub fn type_leaf(&self, key: &str) -> String {
         self.types
@@ -444,7 +463,7 @@ impl Model {
             lw.covergroup_decls.insert(cg.name.clone(), cg.clone());
         }
         lw.collect(file.items.iter(), None);
-        lw.finish();
+        lw.finish()?;
         lw.model.typedefs = file.typedefs.clone();
         // Enum variant values: an explicit `= v`, otherwise previous + 1.
         // Enums nested in a package must be reached too — an enum declared
@@ -492,7 +511,7 @@ impl Model {
             // 0 (constructs 84 and 86).
             let take = match lw.model.functions.get(&key) {
                 None => true,
-                Some(prev) => prev.body.is_empty() && !f.body.is_empty(),
+                Some(prev) => prev.is_prototype && !f.is_prototype,
             };
             if take {
                 lw.model.functions.insert(key, f.clone());
@@ -551,9 +570,7 @@ impl Model {
     ) -> (Option<&crate::ast::Function>, Option<String>) {
         let leaf = name.rsplit("::").next().unwrap_or(name);
         if name.contains("::") {
-            if let Some(f) = self.functions.get(name) {
-                return (Some(f), None);
-            }
+            return (self.functions.get(name).filter(|f| !f.is_foreign_method), None);
         }
         let imports = self.imports_for(component);
         // A scope the imports name explicitly.
@@ -577,8 +594,12 @@ impl Model {
         }
         let mut hits: Vec<&String> = self
             .functions
-            .keys()
-            .filter(|k| k.as_str() == leaf || k.ends_with(&format!("::{}", leaf)))
+            .iter()
+            .filter(|(k, f)| {
+                !f.is_foreign_method
+                    && (k.as_str() == leaf || k.ends_with(&format!("::{}", leaf)))
+            })
+            .map(|(k, _)| k)
             .collect();
         hits.sort();
         match hits.len() {
@@ -844,7 +865,7 @@ impl Lowerer {
         let e = self.raw_types.entry(key).or_insert_with(|| RawType {
             name: t.name.clone(),
             keyword: t.keyword.clone(),
-            base: t.base.as_ref().map(|b| b.name()),
+            base: t.base.as_ref().map(|b| b.path.to_string()),
             template_params: t.template_params.clone(),
             ..Default::default()
         });
@@ -852,7 +873,7 @@ impl Lowerer {
             e.template_params = t.template_params.clone();
         }
         if t.base.is_some() {
-            e.base = t.base.as_ref().map(|b| b.name());
+            e.base = t.base.as_ref().map(|b| b.path.to_string());
         }
         e.members.extend(t.members.iter().cloned());
         e.constraints.extend(t.constraints.iter().cloned());
@@ -972,9 +993,9 @@ impl Lowerer {
         }
     }
 
-    fn finish(&mut self) {
+    fn finish(&mut self) -> PssResult<()> {
         // Enums are already populated; classify types and components.
-        self.model.types = self.build_types();
+        self.model.types = self.build_types()?;
         // Instantiate every templated type the model uses, now that the base
         // types exist (PSS 12.6).
         let mut with_inst = self.model.types.clone();
@@ -992,6 +1013,7 @@ impl Lowerer {
             .collect();
         dupes.sort();
         self.model.duplicates = dupes;
+        Ok(())
     }
 
     /// Find address regions from `exec` assignments to `<region>.addr` and
@@ -1404,66 +1426,79 @@ impl Lowerer {
         }
     }
 
-    fn build_types(&self) -> HashMap<String, DataType> {
+    /// Resolve a declared supertype in the scope of the type that names it.
+    /// Raw types in a package are keyed by their full path, not their leaf.
+    fn struct_base_key(&self, owner: &str, base: &str) -> Option<String> {
+        if base.contains("::") {
+            return self.raw_types.contains_key(base).then(|| base.to_string());
+        }
+        if let Some((scope, _)) = owner.rsplit_once("::") {
+            let local = format!("{}::{}", scope, base);
+            if self.raw_types.contains_key(&local) {
+                return Some(local);
+            }
+        }
+        let key = self.resolve_type_key(base);
+        self.raw_types.contains_key(&key).then_some(key)
+    }
+
+    fn build_types(&self) -> PssResult<HashMap<String, DataType>> {
         let mut out = HashMap::new();
         for (name, rt) in &self.raw_types {
-            // Inherit fields/constraints from the base type.
+            let direct_base = rt.base.as_ref().and_then(|b| self.struct_base_key(name, b));
+            let mut ancestry = vec![rt];
+            let mut seen = std::collections::HashSet::from([name.clone()]);
+            let mut parent = direct_base.clone();
+            while let Some(key) = parent {
+                if !seen.insert(key.clone()) {
+                    return Err(PssError::plain(format!(
+                        "cyclic data type inheritance while resolving `{}`",
+                        name
+                    )));
+                }
+                let decl = &self.raw_types[&key];
+                ancestry.push(decl);
+                parent = decl.base.as_ref().and_then(|b| self.struct_base_key(&key, b));
+            }
+
             let mut fields: Vec<Field> = Vec::new();
             let mut constraints: Vec<Constraint> = Vec::new();
-            if let Some(base) = &rt.base {
-                if let Some(b) = self.raw_types.get(base) {
-                    for m in &b.members {
-                        let f = self.lower_member(m);
-                        // An inline range on a field (`rand int in [0..7] x;`)
-                        // is a constraint on the type, like any other.
-                        if let Some(inline) = &f.inline_constraint {
-                            constraints.push(Constraint {
-                                name: None,
-                                expr: inline.clone(),
-                                is_default: false,
-                                is_disable: false,
-                is_soft: false,
-                is_forall: false,
-                forall_binding: None,
-                            });
-                        }
+            // Base-first declaration order also leaves a derived member as the
+            // final definition if the lowering encounters a duplicate name.
+            for decl in ancestry.into_iter().rev() {
+                for m in &decl.members {
+                    let f = self.lower_member(m);
+                    if let Some(inline) = &f.inline_constraint {
+                        constraints.push(Constraint {
+                            name: None,
+                            expr: inline.clone(),
+                            is_default: false,
+                            is_disable: false,
+                            is_soft: false,
+                            is_forall: false,
+                            forall_binding: None,
+                        });
+                    }
+                    if let Some(existing) = fields.iter_mut().find(|x| x.name == f.name) {
+                        *existing = f;
+                    } else {
                         fields.push(f);
                     }
-                    constraints.extend(self.lower_constraints(&b.constraints));
                 }
+                constraints.extend(self.lower_constraints(&decl.constraints));
             }
-            for m in &rt.members {
-                let f = self.lower_member(m);
-                if let Some(inline) = &f.inline_constraint {
-                    constraints.push(Constraint {
-                        name: None,
-                        expr: inline.clone(),
-                        is_default: false,
-                        is_disable: false,
-                is_soft: false,
-                is_forall: false,
-                forall_binding: None,
-                    });
-                }
-                if let Some(existing) = fields.iter_mut().find(|x| x.name == f.name) {
-                    *existing = f;
-                } else {
-                    fields.push(f);
-                }
-            }
-            constraints.extend(self.lower_constraints(&rt.constraints));
             out.insert(
                 name.clone(),
                 DataType {
                     name: rt.name.clone(),
                     keyword: rt.keyword.clone(),
-                    base: rt.base.clone(),
+                    base: direct_base.or_else(|| rt.base.clone()),
                     fields,
                     constraints,
                 },
             );
         }
-        out
+        Ok(out)
     }
 
     fn build_components(&self) -> HashMap<String, Component> {

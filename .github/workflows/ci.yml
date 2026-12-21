@@ -35,7 +35,7 @@ jobs:
           cat satya-feature-proof.log
           test "$code" -le 1
           grep -Eq '^TOTAL: [0-9]+ pass, [0-9]+ fail, 162 checks$' satya-feature-proof.log
-          if grep -Eq '^    FAIL (54|74|76|119) ' satya-feature-proof.log; then
+          if grep -Eq '^    FAIL (14|30|47|48|54|74|76|77|119|121|A126|A127|A128) ' satya-feature-proof.log; then
             echo 'One of the repaired feature proof rows failed'
             exit 1
           fi

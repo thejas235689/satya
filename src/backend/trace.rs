@@ -33,6 +33,13 @@ impl Backend for TraceBackend {
         s.push_str(&format!("steps           : {}\n", scenario.steps.len()));
         s.push_str(&format!("concrete steps  : {}\n", scenario.concrete_steps()));
         s.push_str(&format!("warnings        : {}\n", scenario.warnings.len()));
+        for join in &scenario.joins {
+            s.push_str(&format!(
+                "join plan       : g{} {} count={:?} branch_steps={:?} selected={:?} continuation={:?} (not runtime evidence)\n",
+                join.group, join.policy, join.count, join.branch_steps,
+                join.selected_branches, join.continuation_steps,
+            ));
+        }
         if !scenario.pools.is_empty() {
             let pools: Vec<String> = scenario
                 .pools

@@ -214,6 +214,13 @@ pub struct Function {
     /// Parameter names, bound positionally from the call's arguments.
     pub params: Vec<String>,
     pub body: Vec<ExecStmt>,
+    /// A prototype has no portable implementation, unlike an empty body.
+    pub is_prototype: bool,
+    /// Target code is preserved but cannot execute on the solve platform.
+    pub target_templates: Vec<ExecBlock>,
+    /// An imported class method belongs to that receiver's type, not the
+    /// package's unqualified function namespace.
+    pub is_foreign_method: bool,
     /// A `task` has no return value.
     pub is_task: bool,
     /// The package (or component) that declares it, so an `import` can pick

@@ -4112,3 +4112,91 @@ fn uvm_procedural_blocks_emit_valid_sv_delimiters() {
         assert!(!sv.contains(invalid), "found {invalid} in generated SV:\n{sv}");
     }
 }
+
+#[test]
+fn sequential_state_pool_replaces_current_payload_without_exhaustion() {
+    let src = r#"
+state config_s { rand int mode; };
+component pss_top {
+    pool [1] config_s cfg;
+    bind cfg *;
+    action set5 { output config_s next; constraint next.mode == 5; };
+    action set9 { output config_s next; constraint next.mode == 9; };
+    action read {
+        input config_s previous;
+        int doubled;
+        exec post_solve { doubled = previous.mode * 2; };
+    };
+    action test { activity { do set5; do read; do set9; do read; do read; }; };
+};
+"#;
+    let m = compile_pss(src).unwrap();
+    for seed in [1u64, 7, 19] {
+        let s = engine::run_scenario(&m, "test", seed);
+        assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+        for (step, mode) in [(1, 5), (3, 9), (4, 9)] {
+            let fields: std::collections::BTreeMap<_, _> = s.steps[step].fields.iter().cloned().collect();
+            assert_eq!(fields.get("previous.mode"), Some(&mode));
+            assert_eq!(fields.get("doubled"), Some(&(mode * 2)));
+            assert_eq!(s.steps[step].flow[0].obj_id, Some(0));
+        }
+        assert_eq!(s.pools[0].2, 1, "one live state object per pool");
+    }
+}
+
+#[test]
+fn flow_values_enter_constraints_before_solve_with_or_without_pool() {
+    let src = r#"
+buffer packet_b { rand int size; };
+component pss_top {
+    POOL
+    action write { output packet_b p; constraint p.size == 7; };
+    action read {
+        input packet_b p;
+        rand int in [0..30] total;
+        constraint total == p.size + 4;
+    };
+    action test { activity { do write; do read; do read; }; };
+};
+"#;
+    for pool in ["pool [2] packet_b data; bind data *;", ""] {
+        let m = compile_pss(&src.replace("POOL", pool)).unwrap();
+        for seed in [1u64, 7, 19] {
+            let s = engine::run_scenario(&m, "test", seed);
+            assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+            let producer = &s.steps[0].flow[0];
+            assert!(producer.obj_id.is_some());
+            for read in &s.steps[1..] {
+                let fields: std::collections::BTreeMap<_, _> = read.fields.iter().cloned().collect();
+                assert_eq!(fields.get("p.size"), Some(&7));
+                assert_eq!(fields.get("total"), Some(&11));
+                assert!(read.total > 0 && read.total == read.satisfied);
+                assert_eq!(read.flow[0].obj_id, producer.obj_id);
+                assert_eq!(read.flow[0].addr, producer.addr);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pooled_stream_cannot_supply_a_second_input_with_an_invented_object() {
+    let src = r#"
+stream packet_s { rand int size; };
+component pss_top {
+    pool [2] packet_s data; bind data *;
+    action write { output packet_s p; constraint p.size == 7; };
+    action read { input packet_s p; };
+    action test { activity { do read; do write; do read; do read; }; };
+};
+"#;
+    let m = compile_pss(src).unwrap();
+    let s = engine::run_scenario(&m, "test", 7);
+    assert_eq!(s.steps[2].flow[0].obj_id, s.steps[1].flow[0].obj_id);
+    assert!(s.steps[2].flow[0].obj_id.is_some());
+    assert!(s.steps[2].fields.contains(&("p.size".to_owned(), 7)));
+    for step in [0, 3] {
+        assert_eq!(s.steps[step].flow[0].obj_id, None);
+        assert!(!s.steps[step].fields.iter().any(|(name, _)| name == "p.size"));
+    }
+    assert_eq!(s.warnings.iter().filter(|w| w.contains("flow-object ordering")).count(), 2);
+}

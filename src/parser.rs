@@ -748,6 +748,16 @@ impl Parser {
             for _ in 0..=look {
                 self.bump();
             }
+            // A named import selects the actual prototype even when another
+            // package exposes the same leaf. Preserve the old acceptance of
+            // signature-shaped imports, whose binding is not implemented.
+            let start = self.pos;
+            if let Ok(path) = self.parse_scoped_path() {
+                if self.eat_punct(";") {
+                    return Ok(path);
+                }
+            }
+            self.pos = start;
             self.skip_to_semicolon();
             self.eat_punct(";");
             return Ok(Path::simple("__imported_function"));
@@ -765,8 +775,14 @@ impl Parser {
             }
             let mut braced = false;
             if self.at_punct("{") {
-                // The body holds the imported class's function prototypes; they
-                // are recorded so a call can bind them.
+                // Qualify member prototypes by the imported class, so declaring
+                // a method never shadows an unrelated free function.
+                let class = path.segments.join("::");
+                let scope = match (&self.scope, class.contains("::")) {
+                    (Some(parent), false) => format!("{}::{}", parent, class),
+                    _ => class,
+                };
+                let prior = self.scope.replace(scope);
                 self.bump();
                 while !self.at_punct("}") && !self.at_eof() {
                     if self.eat_punct(";") {
@@ -774,11 +790,13 @@ impl Parser {
                     }
                     if self.at_ident("function") || self.at_ident("task") {
                         self.parse_function()?;
+                        self.functions.last_mut().unwrap().is_foreign_method = true;
                         continue;
                     }
                     self.skip_braced_or_semicolon();
                 }
                 self.expect_punct("}")?;
+                self.scope = prior;
                 braced = true;
             }
             if braced {
@@ -1249,11 +1267,35 @@ impl Parser {
             }
             self.expect_punct(")")?;
         }
-        let body = self.parse_exec_block();
+        let is_prototype = self.eat_punct(";");
+        let mut target_templates = Vec::new();
+        let body = if !is_prototype && self.at_punct("{") && self.peek_at(1).is_ident("exec") {
+            self.bump();
+            while self.at_ident("exec") {
+                let template = self.parse_exec()?;
+                if template.kind != "body" || template.lang.is_none() {
+                    return Err(PssError::plain("expected a target-language function body"));
+                }
+                target_templates.push(template);
+                self.eat_punct(";");
+            }
+            self.expect_punct("}")?;
+            Vec::new()
+        } else if is_prototype {
+            Vec::new()
+        } else {
+            if !self.at_punct("{") {
+                return Err(PssError::plain("expected a function body or prototype terminator"));
+            }
+            self.parse_exec_block()
+        };
         self.functions.push(crate::ast::Function {
             name,
             params,
             body,
+            is_prototype,
+            target_templates,
+            is_foreign_method: false,
             is_task,
             scope: self.scope.clone(),
         });
@@ -3331,7 +3373,18 @@ impl Parser {
 
     /// Parse an action reference, allowing `Component::action` qualification.
     fn parse_action_ref(&mut self) -> PssResult<Path> {
-        let mut segments = vec![self.expect_ident()?];
+        let first = self.expect_ident()?;
+        // Satya compatibility syntax: do instance[.child].action. Keep the
+        // dots as written so the engine cannot confuse this with a type name.
+        if self.at_punct(".") {
+            let mut dotted = first;
+            while self.eat_punct(".") {
+                dotted.push('.');
+                dotted.push_str(&self.expect_ident()?);
+            }
+            return Ok(Path::simple(dotted));
+        }
+        let mut segments = vec![first];
         while self.at_punct("::") {
             self.bump();
             segments.push(self.expect_ident()?);
@@ -3971,7 +4024,7 @@ impl Parser {
                     if matches!(self.peek().kind, TokKind::Ident(_)) {
                         let h = self.expect_ident()?;
                         self.eat_punct(";");
-                        handles.insert(h, ty.name());
+                        handles.insert(h, ty.path.to_string());
                         continue;
                     }
                 }
@@ -3983,7 +4036,7 @@ impl Parser {
         self.eat_punct(";");
         Ok(Monitor {
             name,
-            component: None,
+            component: self.scope.clone(),
             pattern,
             covergroups,
             constraints,
@@ -4126,8 +4179,7 @@ impl Parser {
             // handle *name* as the action matched nothing, so a monitor never
             // produced coverage.
             if let Ok(ty) = self.parse_type_ref() {
-                let tname = ty.name();
-                let leaf = tname.rsplit("::").next().unwrap_or(&tname).to_string();
+                let tname = ty.path.to_string();
                 if self.at_punct(";") || self.at_ident("with") {
                     // `with { ... }` or the shorthand `with expr` (the deck
                     // writes `do write with core == 0`).
@@ -4141,9 +4193,9 @@ impl Parser {
                         None
                     };
                     self.eat_punct(";");
-                    let (action, handle) = match handles.get(&leaf).cloned() {
-                        Some(ty) => (ty, Some(leaf)),
-                        None => (leaf, None),
+                    let (action, handle) = match handles.get(&tname).cloned() {
+                        Some(ty) => (ty, Some(tname)),
+                        None => (tname, None),
                     };
                     return Ok(MonStmt::Traverse {
                         action,
@@ -4151,7 +4203,6 @@ impl Parser {
                         cond,
                     });
                 }
-                let _ = leaf;
             }
             self.eat_punct(";");
             return Ok(MonStmt::Empty);
