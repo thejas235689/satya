@@ -280,9 +280,41 @@ component d {
 EOF
 R=""
 run solve --action then_a m104_yes.pss
-[ "$RC" = 0 ] || R="$R declared symbol c: the then-branch was not taken;"
+[ "$RC" = 0 ] && [ "$(solved_val "$OUT" v)" = 7 ] ||
+    R="$R declared symbol c: the then-branch was not taken or returned the wrong value;"
 run solve --action else_a m104_no.pss
 [ "$RC" = 0 ] || R="$R undeclared symbol: the else-branch was not taken (compile has() is true for a name declared nowhere);"
+[ "$(solved_val "$OUT" v)" = 8 ] || R="$R undeclared symbol: wrong value from else branch;"
+cat > m104_scope.pss <<'EOF'
+package cfg { struct marker { }; };
+component d {
+    compile if (compile has (cfg::marker) && !compile has (missing::marker)) {
+        action scoped_expected { rand int v; constraint v == 9; };
+    } else {
+        action wrong_branch { rand int v; constraint v == 0; };
+    }
+};
+EOF
+cat > m104_order.pss <<'EOF'
+compile if (0) {
+    struct disabled { };
+    compile assert (0);
+} else {
+    struct enabled { };
+}
+component d {
+    compile if (compile has (disabled) || compile has (late) || !compile has (enabled)) {
+        action wrong_branch { rand int v; constraint v == 0; };
+    } else {
+        action ordered_expected { rand int v; constraint v == 10; };
+    }
+};
+struct late { };
+EOF
+run solve --action scoped_expected m104_scope.pss
+[ "$RC" = 0 ] && [ "$(solved_val "$OUT" v)" = 9 ] || R="$R qualified lookup selected the wrong scope;"
+run solve --action ordered_expected m104_order.pss
+[ "$RC" = 0 ] && [ "$(solved_val "$OUT" v)" = 10 ] || R="$R disabled or later declarations influenced an earlier guard;"
 if [ -z "$R" ]; then pass 104 "compile has expression"
 else fail 104 "compile has expression" "$(printf '%s' "$R" | sed 's/^ //')"; fi
 

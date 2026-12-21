@@ -41,11 +41,8 @@ pub struct Parser {
     /// the enabled branch. A name is stored both as its leaf and as
     /// `<scope>::<leaf>`, so a package-qualified `compile has (p::T)` works.
     decls: std::collections::BTreeSet<String>,
-    /// Some `compile has` in this pass answered "not declared".
-    has_miss: bool,
-    /// This pass added a name `decls` did not already hold, so a further pass
-    /// could answer a `compile has` differently.
-    decls_grew: bool,
+    /// False when parsing syntax in the disabled side of a compile-if.
+    compile_enabled: bool,
 }
 
 impl Parser {
@@ -61,26 +58,52 @@ impl Parser {
             scope: None,
             exec_err: None,
             decls: std::collections::BTreeSet::new(),
-            has_miss: false,
-            decls_grew: false,
+            compile_enabled: true,
         }
     }
 
     /// Record a declared name for `compile has`, under its leaf and under the
     /// current scope.
     fn declare(&mut self, name: &str) {
-        let leaf = name.rsplit("::").next().unwrap_or(name).to_string();
-        if self.decls.insert(leaf.clone()) {
-            self.decls_grew = true;
+        let leaf = name.rsplit("::").next().unwrap_or(name);
+        self.decls.insert(leaf.to_string());
+        if name.contains("::") {
+            self.decls.insert(name.to_string());
         }
-        if let Some(scope) = self.scope.clone() {
-            if !scope.is_empty() && self.decls.insert(format!("{}::{}", scope, leaf)) {
-                self.decls_grew = true;
+        if let Some(scope) = self.scope.as_ref() {
+            if !scope.is_empty() {
+                self.decls.insert(format!("{}::{}", scope, name));
             }
         }
     }
 
-    /// `compile has ( X )` — PSS 22.3 §19.3: true when `X` names a type or
+    /// Parse both branches for syntax, but retain declarations and other
+    /// semantic side effects only from the branch selected for elaboration.
+    fn compile_branch<T>(
+        &mut self,
+        enabled: bool,
+        parse: impl FnOnce(&mut Self) -> PssResult<T>,
+    ) -> PssResult<T> {
+        if enabled || !self.compile_enabled {
+            return parse(self);
+        }
+        let decls = self.decls.clone();
+        let typedefs = self.typedefs.clone();
+        let functions = self.functions.len();
+        let covergroups = self.covergroups.len();
+        let monitors = self.monitors.len();
+        self.compile_enabled = false;
+        let result = parse(self);
+        self.compile_enabled = true;
+        self.decls = decls;
+        self.typedefs = typedefs;
+        self.functions.truncate(functions);
+        self.covergroups.truncate(covergroups);
+        self.monitors.truncate(monitors);
+        result
+    }
+
+    /// `compile has ( X )` — true when `X` names an already processed type or
     /// constant that has been declared unconditionally or in an enabled
     /// conditional block, false otherwise. A form the parser cannot read as a
     /// plain (possibly scoped) name keeps the previous answer, `true`, so an
@@ -113,13 +136,9 @@ impl Parser {
             return true;
         }
         self.bump(); // `)`
-        let full = segs.join("::");
-        let leaf = segs.last().cloned().unwrap_or_default();
-        if self.decls.contains(&full) || self.decls.contains(&leaf) {
-            return true;
-        }
-        self.has_miss = true;
-        false
+        // A qualified query must resolve that complete path; a matching
+        // leaf declared somewhere else does not make the scope exist.
+        self.decls.contains(&segs.join("::"))
     }
 
     // ---- token helpers -------------------------------------------------
@@ -298,24 +317,9 @@ impl Parser {
     // ---- entry point ---------------------------------------------------
 
     pub fn parse_file(&mut self) -> PssResult<SourceFile> {
-        let mut file = self.parse_file_once()?;
-        // §19.3 counts a declaration anywhere in the file, not only one written
-        // above the `compile has`. A first pass can only see what it has
-        // already parsed, so when a `compile has` answered "not declared" and
-        // the pass still discovered new names, re-parse with the completed set.
-        // The set only grows, so this reaches a fixed point (bounded anyway).
-        let mut guard = 0;
-        while self.has_miss && self.decls_grew && guard < 4 {
-            guard += 1;
-            let mut p = Parser::new(self.toks.clone());
-            p.decls = self.decls.clone();
-            let again = p.parse_file_once()?;
-            self.decls = p.decls;
-            self.has_miss = p.has_miss;
-            self.decls_grew = p.decls_grew;
-            file = again;
-        }
-        Ok(file)
+        // Compile statements observe declarations in processing order.
+        // Reparsing with all later names could incorrectly enable old branches.
+        self.parse_file_once()
     }
 
     fn parse_file_once(&mut self) -> PssResult<SourceFile> {
@@ -547,18 +551,18 @@ impl Parser {
                     self.expect_punct(")")?;
                     let value = cond.eval_const(&|_| None).unwrap_or(1) != 0;
                     let then_items = if self.at_punct("{") {
-                        self.parse_braced_items()?
+                        self.compile_branch(value, Self::parse_braced_items)?
                     } else {
                         Vec::new()
                     };
                     let mut else_items = Vec::new();
                     if self.eat_ident("else") {
                         if self.at_punct("{") {
-                            else_items = self.parse_braced_items()?;
+                            else_items = self.compile_branch(!value, Self::parse_braced_items)?;
                         } else {
                             // `else compile if (...)` — recurse through the
                             // normal item path.
-                            else_items = self.parse_items(top)?;
+                            else_items = self.compile_branch(!value, |p| p.parse_items(top))?;
                         }
                     }
                     items.extend(if value { then_items } else { else_items });
@@ -569,7 +573,7 @@ impl Parser {
                     let cond = self.parse_expr(0)?;
                     self.expect_punct(")")?;
                     self.eat_punct(";");
-                    if cond.eval_const(&|_| None).unwrap_or(1) == 0 {
+                    if self.compile_enabled && cond.eval_const(&|_| None).unwrap_or(1) == 0 {
                         let (line, col) = (self.peek().line, self.peek().col);
                         return Err(PssError::new(
                             format!(
@@ -2259,10 +2263,10 @@ impl Parser {
             // `compile if (...)` inside a component body: keep only the
             // selected branch.
             if let Some(value) = self.eat_compile_if_head()? {
-                let then_items = self.parse_comp_branch()?;
+                let then_items = self.compile_branch(value, Self::parse_comp_branch)?;
                 let mut else_items = Vec::new();
                 if self.eat_ident("else") {
-                    else_items = self.parse_comp_branch()?;
+                    else_items = self.compile_branch(!value, Self::parse_comp_branch)?;
                 }
                 items.extend(if value { then_items } else { else_items });
                 continue;
@@ -2315,7 +2319,7 @@ impl Parser {
             let cond = self.parse_expr(0)?;
             self.expect_punct(")")?;
             self.eat_punct(";");
-            if cond.eval_const(&|_| None).unwrap_or(1) == 0 {
+            if self.compile_enabled && cond.eval_const(&|_| None).unwrap_or(1) == 0 {
                 let (line, col) = (self.peek().line, self.peek().col);
                 return Err(PssError::new(
                     format!(
@@ -2603,10 +2607,10 @@ impl Parser {
                 continue;
             }
             if let Some(value) = self.eat_compile_if_head()? {
-                let then_body = self.parse_action_branch()?;
+                let then_body = self.compile_branch(value, Self::parse_action_branch)?;
                 let mut else_body = ActionBody::default();
                 if self.eat_ident("else") {
-                    else_body = self.parse_action_branch()?;
+                    else_body = self.compile_branch(!value, Self::parse_action_branch)?;
                 }
                 body.merge(if value { then_body } else { else_body });
                 continue;
