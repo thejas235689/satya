@@ -4095,3 +4095,20 @@ fn a_component_level_struct_field_honours_its_type_constraints() {
         }
     }
 }
+
+#[test]
+fn uvm_procedural_blocks_emit_valid_sv_delimiters() {
+    let model = compile_pss(include_str!("uvm/control.pss")).unwrap();
+    let scenario = engine::run_scenario(&model, "control", 1);
+    let sv = get("uvm")
+        .unwrap()
+        .emit(&model, &scenario, &BackendOptions::default())
+        .unwrap();
+    for statement in ["repeat (3) begin", "do begin", "end while ((v < 8));",
+                      "8: begin", "default: begin", "endcase"] {
+        assert!(sv.contains(statement), "missing {statement} in generated SV:\n{sv}");
+    }
+    for invalid in ["repeat (3) {", "do {", "8: {", "default: {"] {
+        assert!(!sv.contains(invalid), "found {invalid} in generated SV:\n{sv}");
+    }
+}

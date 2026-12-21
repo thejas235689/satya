@@ -4071,6 +4071,7 @@ impl Parser {
                     0 => MonStmt::Sequence(list),
                     1 => MonStmt::Concat(list),
                     2 => MonStmt::Eventually(list),
+                    3 => MonStmt::Overlap(list),
                     _ => MonStmt::Concurrent(list),
                 });
             }

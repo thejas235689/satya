@@ -196,6 +196,8 @@ struct Engine<'a> {
     /// `foreach (xs[i])` needs the declared bound to iterate at all.
     handle_array_scopes: Vec<Vec<(String, i64)>>,
     group_counter: u32,
+    /// Concrete direct leaves from distinct branches of an explicit parallel group.
+    overlap_starts: Vec<Vec<usize>>,
     pools: Vec<PoolState>,
     /// Element type -> the pool a static `bind <pool> *;` names, so an
     /// allocation of that type comes from that pool (PSS 14.3, Syntax 52).
@@ -387,6 +389,7 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
         decl_scopes: Vec::new(),
         handle_array_scopes: Vec::new(),
         group_counter: 0,
+        overlap_starts: Vec::new(),
         pools: Vec::new(),
         pool_binds: HashMap::new(),
         resources: HashMap::new(),
@@ -872,9 +875,20 @@ impl<'a> Engine<'a> {
             }
         };
 
+        let mut overlap_starts = Vec::new();
         for (k, b) in branches.iter().enumerate() {
             if gating[k] {
+                let start = self.steps.len();
                 self.walk_activity(b, component.to_string(), depth, mode, g, ctx);
+                let Activity::Sequence(stmts) = b;
+                if mode == StepMode::Parallel
+                    && matches!(join, JoinSpec::All)
+                    && self.steps.len() == start + 1
+                    && stmts.len() == 1
+                    && matches!(peel_label(&stmts[0]).0, ActivityStmt::Do(_) | ActivityStmt::DoConstrained { .. })
+                {
+                    overlap_starts.push(start);
+                }
             }
         }
         if let Some(cont) = continuation {
@@ -886,6 +900,13 @@ impl<'a> Engine<'a> {
             }
         }
         self.enforce_contention(mark, g);
+        overlap_starts.retain(|&i| {
+            let step = &self.steps[i];
+            step.group == g && step.mode == StepMode::Parallel && step.depth == depth && !step.unresolved
+        });
+        if overlap_starts.len() >= 2 {
+            self.overlap_starts.push(overlap_starts);
+        }
     }
 
     fn walk_stmt(
@@ -2314,6 +2335,27 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Executor claims select an execution context, not an address region
+    /// (PSS 3.1 §21.7.2.1). Check the unparameterized type and base chain
+    /// before the legacy address-claim classifier.
+    fn is_executor_claim_type(&self, ty: &str) -> bool {
+        let mut cur = ty;
+        for _ in 0..8 {
+            let unparameterized = cur.split('<').next().unwrap_or(cur);
+            if unparameterized.rsplit("::").next() == Some("executor_claim_s") {
+                return true;
+            }
+            let Some(base) = self.lookup_type(cur)
+                .or_else(|| self.lookup_type(unparameterized))
+                .and_then(|decl| decl.base.as_deref())
+            else {
+                return false;
+            };
+            cur = base;
+        }
+        false
+    }
+
     /// True when a type is an address claim (PSS 24.8.1): its name says so, or
     /// its base chain reaches `addr_claim_base_s`.
     fn is_claim_type(&self, ty: &str) -> bool {
@@ -2943,6 +2985,37 @@ impl<'a> Engine<'a> {
             .join(" ")
     }
 
+    fn bind_monitor_traversal(
+        &self,
+        i: usize,
+        action: &str,
+        handle: Option<&str>,
+        cond: Option<&Expr>,
+        bindings: &mut BTreeMap<String, usize>,
+    ) -> bool {
+        let step = &self.steps[i];
+        if step.action != action {
+            return false;
+        }
+        if let Some(cond) = cond {
+            let mut ctx: BTreeMap<String, i64> = step.fields.iter().cloned().collect();
+            for (h, idx) in bindings.iter() {
+                if let Some(st) = self.steps.get(*idx) {
+                    for (k, v) in &st.fields {
+                        ctx.insert(format!("{}.{}", h, k), *v);
+                    }
+                }
+            }
+            if eval_condition_opt(cond, &ctx, self.model, self.seed) != Some(true) {
+                return false;
+            }
+        }
+        if let Some(h) = handle {
+            bindings.insert(h.to_string(), i);
+        }
+        true
+    }
+
     /// Match a monitor's activity pattern against the executed stream,
     /// starting at step `from`. Returns the half-open range of steps that
     /// realize the pattern (PSS 19.3).
@@ -2969,29 +3042,10 @@ impl<'a> Engine<'a> {
             MonStmt::Empty => Some((from, from)),
             MonStmt::Traverse { action, handle, cond } => {
                 for i in from..end {
-                    if self.steps[i].action != *action {
-                        continue;
+                    if self.bind_monitor_traversal(i, action, handle.as_deref(), cond.as_ref(), bindings) {
+                        matched.push(i);
+                        return Some((i, i + 1));
                     }
-                    let mut ctx: BTreeMap<String, i64> =
-                        self.steps[i].fields.iter().cloned().collect();
-                    // A handle bound earlier is visible to this constraint.
-                    for (h, idx) in bindings.iter() {
-                        if let Some(st) = self.steps.get(*idx) {
-                            for (k, v) in &st.fields {
-                                ctx.insert(format!("{}.{}", h, k), *v);
-                            }
-                        }
-                    }
-                    if let Some(c) = cond {
-                        if eval_condition_opt(c, &ctx, self.model, self.seed) != Some(true) {
-                            continue;
-                        }
-                    }
-                    if let Some(h) = handle {
-                        bindings.insert(h.clone(), i);
-                    }
-                    matched.push(i);
-                    return Some((i, i + 1));
                 }
                 None
             }
@@ -3028,7 +3082,42 @@ impl<'a> Engine<'a> {
                 }
                 Some((from, at))
             }
-            // `schedule` / `overlap` (19.3.5, 19.3.8): each sub-scenario matches
+            // A linearized trace is not timing evidence. The current engine
+            // can prove a common start only for direct, resolved leaves of
+            // distinct branches in one explicit parallel group. Composite and
+            // fine-grained timing cases conservatively do not match.
+            MonStmt::Overlap(items) => {
+                if items.len() < 2 {
+                    return None;
+                }
+                for group in &self.overlap_starts {
+                    let mut chosen = Vec::new();
+                    let mut probe = bindings.clone();
+                    for item in items {
+                        let MonStmt::Traverse { action, handle, cond } = item else {
+                            return None;
+                        };
+                        let Some(i) = group.iter().copied().find(|&i| {
+                            i >= from && !chosen.contains(&i)
+                                && self.bind_monitor_traversal(
+                                    i, action, handle.as_deref(), cond.as_ref(), &mut probe,
+                                )
+                        }) else {
+                            break;
+                        };
+                        chosen.push(i);
+                    }
+                    if chosen.len() == items.len() {
+                        let begin = *chosen.iter().min()?;
+                        let end = *chosen.iter().max()? + 1;
+                        *bindings = probe;
+                        matched.extend(chosen);
+                        return Some((begin, end));
+                    }
+                }
+                None
+            }
+            // `schedule`: each sub-scenario matches
             // from the same checkpoint, and the realizations must be pairwise
             // **disjoint** — an action execution cannot be part of two of them.
             // Matching the branches independently let a match through that the
@@ -3246,6 +3335,13 @@ impl<'a> Engine<'a> {
         // region (PSS 24.8), so the claimed address is visible to `post_solve`
         // and to `make_handle_from_claim`.
         for f in &action.fields {
+            if self.is_executor_claim_type(&f.type_name) {
+                self.warnings.push(format!(
+                    "executor claim `{}`: executor selection not evaluated (PSS 21.7.2.1)",
+                    f.name,
+                ));
+                continue;
+            }
             if !self.is_claim_type(&f.type_name) {
                 continue;
             }

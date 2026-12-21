@@ -25,6 +25,29 @@ jobs:
       - name: Test
         run: cargo test
 
+      - name: Run the original feature proof and guard repaired rows
+        shell: bash
+        run: |
+          set +e
+          sh tests/feature_proof/run_all.sh "$PWD/target/release/satya" > satya-feature-proof.log 2>&1
+          code=$?
+          set -e
+          cat satya-feature-proof.log
+          test "$code" -le 1
+          grep -Eq '^TOTAL: [0-9]+ pass, [0-9]+ fail, 162 checks$' satya-feature-proof.log
+          if grep -Eq '^    FAIL (54|74|76|119) ' satya-feature-proof.log; then
+            echo 'One of the repaired feature proof rows failed'
+            exit 1
+          fi
+
+      - name: Save the original proof output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: satya-feature-proof
+          path: satya-feature-proof.log
+          if-no-files-found: warn
+
       - name: Run the built-in demo
         run: cargo run --release -- demo
 

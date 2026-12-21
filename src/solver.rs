@@ -10,9 +10,10 @@
 //! * negation of a boolean field (`!x`),
 //! * enum values (solved as their variant index).
 //!
-//! It is deliberately explicit about its limits: arithmetic relations between
-//! two variables (for example `a + b == 10`) are recognised but not solved;
-//! they are reported as unsupported rather than silently ignored.
+//! Arithmetic repair handles common multi-variable constraints; when it cannot
+//! make a conjunction of numeric relations hold, a bounded finite-domain
+//! search tries to find a legal assignment. Models outside these bounds are
+//! not claimed solved solely by this fallback.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -106,6 +107,9 @@ pub struct Domain {
     /// directly. Filling the gaps instead means one `forbidden` entry per
     /// value between them — for a `bit[64]` set that is 2^63 entries.
     allowed: Option<Vec<i64>>,
+    /// A signed disjoint membership domain too wide to materialize.
+    /// The sorted intervals preserve alternatives until assignment.
+    range_union: Option<Vec<(i64, i64)>>,
     #[allow(dead_code)]
     is_enum: bool,
     /// The hard bounds of the declared type, when it has one: `bit[N]` is
@@ -205,6 +209,13 @@ impl Domain {
         if self.empty || !self.in_declared_width(v) {
             return false;
         }
+        if let Some(ranges) = &self.range_union {
+            if v < self.lo || v > self.hi || self.forbidden.contains(&v)
+                || !ranges.iter().any(|(lo, hi)| *lo <= v && v <= *hi)
+            {
+                return false;
+            }
+        }
         if let Some(a) = &self.allowed {
             return a.contains(&v);
         }
@@ -229,13 +240,60 @@ impl Domain {
             return true;
         }
         if let Some(a) = &self.allowed {
-            return a.is_empty();
+            return a.is_empty() || (self.range_union.is_some() && !a.iter().any(|v| self.contains(*v)));
+        }
+        if let Some(ranges) = &self.range_union {
+            return !ranges.iter().any(|&(lo, hi)| {
+                let lo = lo.max(self.lo);
+                let hi = hi.min(self.hi);
+                let span = i128::from(hi) - i128::from(lo) + 1;
+                hi >= lo && (span > self.forbidden.len() as i128
+                    || (lo..=hi).any(|v| self.contains(v)))
+            });
         }
         if self.forbidden.is_empty() {
             return false;
         }
         let span = (self.hi as i128) - (self.lo as i128) + 1;
         span <= 4096 && (self.lo..=self.hi).all(|v| !self.contains(v))
+    }
+
+    fn intersect_range_union(&mut self, mut ranges: Vec<(i64, i64)>) {
+        ranges.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (lo, hi) in ranges {
+            if lo > hi {
+                continue;
+            }
+            if let Some(last) = merged.last_mut() {
+                if lo <= last.1.saturating_add(1) {
+                    last.1 = last.1.max(hi);
+                    continue;
+                }
+            }
+            merged.push((lo, hi));
+        }
+        if let Some(previous) = self.range_union.take() {
+            let (mut i, mut j) = (0, 0);
+            let mut common = Vec::new();
+            while i < previous.len() && j < merged.len() {
+                let (a, b) = previous[i];
+                let (c, d) = merged[j];
+                let lo = a.max(c);
+                let hi = b.min(d);
+                if lo <= hi {
+                    common.push((lo, hi));
+                }
+                if b < d {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            self.range_union = Some(common);
+        } else {
+            self.range_union = Some(merged);
+        }
     }
 
     fn intersect_interval(&mut self, lo: i64, hi: i64) {
@@ -1314,6 +1372,17 @@ fn solve_impl(
                     // is a valid value, and it keeps an open range like
                     // `[..1, 8..16, 4294967296..]` from being vacuous.
                     if let Some(d) = vars.get_mut(var) {
+                        // Keep nonnegative, signed disjoint spans instead of
+                        // making the first viable interval the only outcome.
+                        // Other signed and unsigned range shapes keep the
+                        // existing handling until they have equivalent tests.
+                        if !d.unsigned && intervals.len() > 1 {
+                            if let Some((lo, hi)) = hull.filter(|(lo, _)| *lo >= 0) {
+                                d.intersect_interval(lo, hi);
+                                d.intersect_range_union(intervals);
+                                continue;
+                            }
+                        }
                         let pick = intervals
                             .iter()
                             .find(|(l, h)| *h >= d.lo && *l <= d.hi)
@@ -1450,6 +1519,9 @@ fn solve_impl(
                 for f in &d.forbidden {
                     cd.forbidden.insert(*f);
                 }
+                if let Some(ranges) = &d.range_union {
+                    cd.intersect_range_union(ranges.clone());
+                }
                 // Two sparse sets in one class intersect.
                 cd.allowed = match (&cd.allowed, &d.allowed) {
                     (Some(a), Some(b)) => {
@@ -1521,6 +1593,7 @@ fn solve_impl(
                 hi: 0,
                 forbidden: HashSet::new(),
                     allowed: None,
+                    range_union: None,
                 is_enum: false,
                 decl: None,
                 soft_hi: None,
@@ -1554,6 +1627,15 @@ fn solve_impl(
     // Arithmetic repair: try to satisfy relations that domain propagation
     // could not handle (e.g. `a + b == 10`) by adjusting one variable.
     repair(&atoms, &mut values, bindings, &env, &var_domain, &uf);
+    // A local repair can trade one violation for another indefinitely. For a
+    // small numeric model, search the joint domain instead of keeping only the
+    // last locally repaired assignment.
+    // Leave models with explicit distribution and ordering directives to
+    // their existing path; the fallback does not model either directive.
+    if directives.dist.is_empty() && directives.order.is_empty() {
+        search_small_relation_domains(&atoms, &mut values, bindings, &env,
+                                      &var_domain, &mut uf, &mut rng);
+    }
 
     // Count satisfied atoms and resolve implications with the assignment.
     let mut check_values = values.clone();
@@ -1640,6 +1722,109 @@ fn solve_impl(
         unsupported,
         unevaluated,
         notes,
+    }
+}
+
+/// Search a complete assignment for the small numeric relation subset, not a
+/// proof that an arbitrary PSS model is satisfiable. Preserve an existing
+/// solve unless a candidate satisfies every atom in this subset.
+fn search_small_relation_domains(
+    atoms: &[Atom],
+    values: &mut BTreeMap<String, i64>,
+    bindings: &BTreeMap<String, i64>,
+    env: &Env,
+    domains: &HashMap<String, Domain>,
+    uf: &mut UnionFind,
+    rng: &mut Rng,
+) {
+    const MAX_ASSIGNMENTS: usize = 4096;
+    const MAX_FIELDS: usize = 32;
+    const MAX_ATOMS: usize = 64;
+    if atoms.len() > MAX_ATOMS || domains.len() > MAX_FIELDS
+        || !atoms.iter().any(|a| matches!(a, Atom::General(..)))
+        || !atoms.iter().all(|a| matches!(a, Atom::Rel(..) | Atom::General(..) | Atom::InRange(..)))
+    {
+        return;
+    }
+    let holds = |candidate: &BTreeMap<String, i64>| {
+        atoms.iter().all(|atom| {
+            // The regular check intentionally tolerates missing evaluation in
+            // some paths. Do not accept a new assignment from this search if
+            // any participating expression cannot be evaluated.
+            let known = match atom {
+                Atom::Rel(name, _, rhs) => candidate.contains_key(name)
+                    && eval(rhs, candidate, env).is_some(),
+                Atom::General(lhs, _, rhs) => eval(lhs, candidate, env).is_some()
+                    && eval(rhs, candidate, env).is_some(),
+                Atom::InRange(name, _, _) => candidate.contains_key(name),
+                _ => false,
+            };
+            known && check_atom(atom, candidate, env, domains)
+        })
+    };
+    let mut candidate = values.clone();
+    candidate.extend(bindings.iter().map(|(name, value)| (name.clone(), *value)));
+    if holds(&candidate) {
+        return;
+    }
+
+    // Equality classes must move together, including aliases not referenced
+    // directly by the arithmetic expression.
+    let mut classes: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for name in domains.keys() {
+        classes.entry(uf.find(name)).or_default().push(name);
+    }
+    let mut alternatives = Vec::new();
+    let mut combinations = 1;
+    for (root, members) in classes {
+        let Some(domain) = domains.get(&root) else { return };
+        let fixed = members.iter().find_map(|name| bindings.get(*name)).copied();
+        let mut choices = if let Some(fixed) = fixed {
+            vec![fixed]
+        } else if let Some(allowed) = &domain.allowed {
+            if allowed.len() > MAX_ASSIGNMENTS {
+                return;
+            }
+            allowed.clone()
+        } else {
+            let span = i128::from(domain.hi) - i128::from(domain.lo) + 1;
+            if span <= 0 || span > MAX_ASSIGNMENTS as i128 {
+                return;
+            }
+            (domain.lo..=domain.hi).collect()
+        };
+        choices.retain(|value| {
+            members.iter().all(|name| {
+                domains.get(*name).is_some_and(|d| d.contains(*value))
+                    && bindings.get(*name).map_or(true, |bound| bound == value)
+            })
+        });
+        choices.sort_unstable();
+        choices.dedup();
+        if choices.is_empty() || choices.len() > MAX_ASSIGNMENTS / combinations {
+            return;
+        }
+        combinations *= choices.len();
+        // Vary which legal assignment is reached first without relying on
+        // hash iteration order, and preserve reproducibility per seed.
+        let shift = (rng.next_u64() % choices.len() as u64) as usize;
+        choices.rotate_left(shift);
+        alternatives.push((members, choices));
+    }
+
+    for index in 0..combinations {
+        let mut n = index;
+        for (members, choices) in &alternatives {
+            let value = choices[n % choices.len()];
+            n /= choices.len();
+            for name in members {
+                candidate.insert((*name).to_string(), value);
+            }
+        }
+        if holds(&candidate) {
+            *values = candidate;
+            return;
+        }
     }
 }
 
@@ -2753,6 +2938,36 @@ fn pick(d: &Domain, rng: &mut Rng) -> i64 {
     if d.empty {
         return d.lo;
     }
+    if let Some(ranges) = &d.range_union {
+        if let Some(allowed) = &d.allowed {
+            let viable: Vec<_> = allowed.iter().copied().filter(|v| d.contains(*v)).collect();
+            return if viable.is_empty() { d.lo }
+                   else { viable[rng.range(0, viable.len() as i64 - 1) as usize] };
+        }
+        let viable: Vec<_> = ranges.iter().filter_map(|&(lo, hi)| {
+            let lo = lo.max(d.lo);
+            let hi = hi.min(d.hi);
+            (lo <= hi).then_some((lo, hi))
+        }).collect();
+        if viable.is_empty() {
+            return d.lo;
+        }
+        // Pick a surviving span first so a wide open tail does not
+        // effectively erase the singleton and short-range alternatives.
+        let first = rng.range(0, viable.len() as i64 - 1) as usize;
+        for (lo, hi) in viable.iter().cycle().skip(first).take(viable.len()).copied() {
+            for _ in 0..64 {
+                let v = rng.range(lo, hi);
+                if d.contains(v) {
+                    return v;
+                }
+            }
+            if let Some(v) = (lo..=hi).find(|v| d.contains(*v)) {
+                return v;
+            }
+        }
+        return d.lo;
+    }
     // A named set is sampled from its members, uniformly. Rejection sampling
     // would need ~span/allowed tries, and on failure it returned the first
     // member — so `x in [64, 127, 16384, 32767]` gave 64 on every seed.
@@ -2906,6 +3121,7 @@ fn expand_field(
                 hi: n,
                 forbidden: HashSet::new(),
                     allowed: None,
+                    range_union: None,
                 is_enum: false,
                 decl: None,
                 soft_hi: None,
@@ -2978,6 +3194,7 @@ fn expand_field(
                     hi,
                     forbidden: HashSet::new(),
                     allowed: None,
+                    range_union: None,
                     is_enum: false,
                     decl,
                     soft_hi,
@@ -3008,6 +3225,7 @@ fn expand_field(
                     hi,
                     forbidden: HashSet::new(),
                     allowed,
+                    range_union: None,
                     is_enum: true,
                     decl: None,
                     soft_hi: None,
@@ -3862,6 +4080,51 @@ impl UnionFind {
 #[cfg(test)]
 mod domain_tests {
     use crate::{compile_pss, engine};
+
+    #[test]
+    fn compound_numeric_constraints_hold_together_across_seeds() {
+        let model = compile_pss(r#"
+component pss_top {
+  action a {
+    rand int x; rand int y; rand int alias_value;
+    constraint x in [0..10];
+    constraint y in [0..10];
+    constraint alias_value == x;
+    constraint x + y == 10;
+    constraint x * y <= 20;
+    constraint x < y;
+  };
+};
+"#).unwrap();
+        for seed in 1..=80 {
+            let result = engine::run_scenario(&model, "a", seed);
+            let step = &result.steps[0];
+            let x = value(&step.fields, "x");
+            let y = value(&step.fields, "y");
+            assert_eq!(value(&step.fields, "alias_value"), x, "seed {seed}");
+            assert!(x + y == 10 && x * y <= 20 && x < y, "seed {seed}: x={x}, y={y}");
+            assert_eq!(step.satisfied, step.total, "seed {seed}");
+            assert!(step.unevaluated.is_empty(), "seed {seed}");
+            let repeated = engine::run_scenario(&model, "a", seed);
+            assert_eq!(step.fields, repeated.steps[0].fields, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn bounded_relation_search_does_not_claim_contradictory_conjunction() {
+        let (satisfied, total, _, _) = solve(r#"
+component pss_top {
+  action a {
+    rand int x; rand int y;
+    constraint x in [0..5];
+    constraint y in [0..5];
+    constraint x + y == 10;
+    constraint x < y;
+  };
+};
+"#);
+        assert!(satisfied < total);
+    }
 
     /// Solve `src` as root action `a` and return `(satisfied, total, fields,
     /// unsatisfied)`.
