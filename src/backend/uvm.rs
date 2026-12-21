@@ -209,22 +209,22 @@ fn emit_exec_sv(s: &mut String, st: &crate::ast::ExecStmt, indent: &str) {
             }
         }
         ExecStmt::Repeat { count, body } => {
-            s.push_str(&format!("{}repeat ({}) {{\n", indent, render_sv(count)));
+            s.push_str(&format!("{}repeat ({}) begin\n", indent, render_sv(count)));
             for b in body {
                 emit_exec_sv(s, b, &format!("{}  ", indent));
             }
-            s.push_str(&format!("{}}}\n", indent));
+            s.push_str(&format!("{}end\n", indent));
         }
         ExecStmt::RepeatWhile { body, cond } => {
-            s.push_str(&format!("{}do {{\n", indent));
+            s.push_str(&format!("{}do begin\n", indent));
             for b in body {
                 emit_exec_sv(s, b, &format!("{}  ", indent));
             }
-            s.push_str(&format!("{}}} while ({});\n", indent, render_sv(cond)));
+            s.push_str(&format!("{}end while ({});\n", indent, render_sv(cond)));
         }
         ExecStmt::Foreach { var, iter, body } => {
             s.push_str(&format!(
-                "{}foreach ({}[{}]) {{\n",
+                "{}foreach ({}[{}]) begin\n",
                 indent,
                 render_sv(iter),
                 var
@@ -232,19 +232,19 @@ fn emit_exec_sv(s: &mut String, st: &crate::ast::ExecStmt, indent: &str) {
             for b in body {
                 emit_exec_sv(s, b, &format!("{}  ", indent));
             }
-            s.push_str(&format!("{}}}\n", indent));
+            s.push_str(&format!("{}end\n", indent));
         }
         ExecStmt::Match { subject, arms } => {
             s.push_str(&format!("{}case ({})\n", indent, render_sv(subject)));
             for (guard, body) in arms {
                 match guard {
-                    Some(g) => s.push_str(&format!("{}  {}: {{\n", indent, render_sv(g))),
-                    None => s.push_str(&format!("{}  default: {{\n", indent)),
+                    Some(g) => s.push_str(&format!("{}  {}: begin\n", indent, render_sv(g))),
+                    None => s.push_str(&format!("{}  default: begin\n", indent)),
                 }
                 for b in body {
                     emit_exec_sv(s, b, &format!("{}    ", indent));
                 }
-                s.push_str(&format!("{}}}\n", indent));
+                s.push_str(&format!("{}  end\n", indent));
             }
             s.push_str(&format!("{}endcase\n", indent));
         }

@@ -398,7 +398,9 @@ pub enum MonStmt {
     Concat(Vec<MonStmt>),
     /// `eventually { .. }` — matches at any checkpoint at or after the start (19.3.4).
     Eventually(Vec<MonStmt>),
-    /// `overlap { .. }` / `schedule { .. }` — concurrent branches (19.3.5, 19.3.8).
+    /// `overlap { .. }` — disjoint realizations simultaneously active (PSS 3.1 §16.3.5).
+    Overlap(Vec<MonStmt>),
+    /// `schedule { .. }` — disjoint realizations without an overlap requirement.
     Concurrent(Vec<MonStmt>),
     /// `select { guard: { .. } .. }` (19.3.6).
     Select(Vec<(Option<Expr>, Vec<MonStmt>)>),

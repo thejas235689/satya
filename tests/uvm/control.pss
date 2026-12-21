@@ -1,0 +1,14 @@
+component C {
+  action control {
+    int v;
+    exec body {
+      v = 0;
+      repeat (3) { v = v + 2; }
+      repeat { v = v + 1; } while (v < 8);
+      match (v) {
+        8: { v = v + 5; }
+        default: { v = -1; }
+      }
+    }
+  }
+}

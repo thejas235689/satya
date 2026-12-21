@@ -10,9 +10,10 @@
 //! * negation of a boolean field (`!x`),
 //! * enum values (solved as their variant index).
 //!
-//! It is deliberately explicit about its limits: arithmetic relations between
-//! two variables (for example `a + b == 10`) are recognised but not solved;
-//! they are reported as unsupported rather than silently ignored.
+//! Arithmetic repair handles common multi-variable constraints; when it cannot
+//! make a conjunction of numeric relations hold, a bounded finite-domain
+//! search tries to find a legal assignment. Models outside these bounds are
+//! not claimed solved solely by this fallback.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -1554,6 +1555,15 @@ fn solve_impl(
     // Arithmetic repair: try to satisfy relations that domain propagation
     // could not handle (e.g. `a + b == 10`) by adjusting one variable.
     repair(&atoms, &mut values, bindings, &env, &var_domain, &uf);
+    // A local repair can trade one violation for another indefinitely. For a
+    // small numeric model, search the joint domain instead of keeping only the
+    // last locally repaired assignment.
+    // Leave models with explicit distribution and ordering directives to
+    // their existing path; the fallback does not model either directive.
+    if directives.dist.is_empty() && directives.order.is_empty() {
+        search_small_relation_domains(&atoms, &mut values, bindings, &env,
+                                      &var_domain, &mut uf, &mut rng);
+    }
 
     // Count satisfied atoms and resolve implications with the assignment.
     let mut check_values = values.clone();
@@ -1640,6 +1650,109 @@ fn solve_impl(
         unsupported,
         unevaluated,
         notes,
+    }
+}
+
+/// Search a complete assignment for the small numeric relation subset, not a
+/// proof that an arbitrary PSS model is satisfiable. Preserve an existing
+/// solve unless a candidate satisfies every atom in this subset.
+fn search_small_relation_domains(
+    atoms: &[Atom],
+    values: &mut BTreeMap<String, i64>,
+    bindings: &BTreeMap<String, i64>,
+    env: &Env,
+    domains: &HashMap<String, Domain>,
+    uf: &mut UnionFind,
+    rng: &mut Rng,
+) {
+    const MAX_ASSIGNMENTS: usize = 4096;
+    const MAX_FIELDS: usize = 32;
+    const MAX_ATOMS: usize = 64;
+    if atoms.len() > MAX_ATOMS || domains.len() > MAX_FIELDS
+        || !atoms.iter().any(|a| matches!(a, Atom::General(..)))
+        || !atoms.iter().all(|a| matches!(a, Atom::Rel(..) | Atom::General(..) | Atom::InRange(..)))
+    {
+        return;
+    }
+    let holds = |candidate: &BTreeMap<String, i64>| {
+        atoms.iter().all(|atom| {
+            // The regular check intentionally tolerates missing evaluation in
+            // some paths. Do not accept a new assignment from this search if
+            // any participating expression cannot be evaluated.
+            let known = match atom {
+                Atom::Rel(name, _, rhs) => candidate.contains_key(name)
+                    && eval(rhs, candidate, env).is_some(),
+                Atom::General(lhs, _, rhs) => eval(lhs, candidate, env).is_some()
+                    && eval(rhs, candidate, env).is_some(),
+                Atom::InRange(name, _, _) => candidate.contains_key(name),
+                _ => false,
+            };
+            known && check_atom(atom, candidate, env, domains)
+        })
+    };
+    let mut candidate = values.clone();
+    candidate.extend(bindings.iter().map(|(name, value)| (name.clone(), *value)));
+    if holds(&candidate) {
+        return;
+    }
+
+    // Equality classes must move together, including aliases not referenced
+    // directly by the arithmetic expression.
+    let mut classes: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for name in domains.keys() {
+        classes.entry(uf.find(name)).or_default().push(name);
+    }
+    let mut alternatives = Vec::new();
+    let mut combinations = 1;
+    for (root, members) in classes {
+        let Some(domain) = domains.get(&root) else { return };
+        let fixed = members.iter().find_map(|name| bindings.get(*name)).copied();
+        let mut choices = if let Some(fixed) = fixed {
+            vec![fixed]
+        } else if let Some(allowed) = &domain.allowed {
+            if allowed.len() > MAX_ASSIGNMENTS {
+                return;
+            }
+            allowed.clone()
+        } else {
+            let span = i128::from(domain.hi) - i128::from(domain.lo) + 1;
+            if span <= 0 || span > MAX_ASSIGNMENTS as i128 {
+                return;
+            }
+            (domain.lo..=domain.hi).collect()
+        };
+        choices.retain(|value| {
+            members.iter().all(|name| {
+                domains.get(*name).is_some_and(|d| d.contains(*value))
+                    && bindings.get(*name).map_or(true, |bound| bound == value)
+            })
+        });
+        choices.sort_unstable();
+        choices.dedup();
+        if choices.is_empty() || choices.len() > MAX_ASSIGNMENTS / combinations {
+            return;
+        }
+        combinations *= choices.len();
+        // Vary which legal assignment is reached first without relying on
+        // hash iteration order, and preserve reproducibility per seed.
+        let shift = (rng.next_u64() % choices.len() as u64) as usize;
+        choices.rotate_left(shift);
+        alternatives.push((members, choices));
+    }
+
+    for index in 0..combinations {
+        let mut n = index;
+        for (members, choices) in &alternatives {
+            let value = choices[n % choices.len()];
+            n /= choices.len();
+            for name in members {
+                candidate.insert((*name).to_string(), value);
+            }
+        }
+        if holds(&candidate) {
+            *values = candidate;
+            return;
+        }
     }
 }
 
@@ -3862,6 +3975,51 @@ impl UnionFind {
 #[cfg(test)]
 mod domain_tests {
     use crate::{compile_pss, engine};
+
+    #[test]
+    fn compound_numeric_constraints_hold_together_across_seeds() {
+        let model = compile_pss(r#"
+component pss_top {
+  action a {
+    rand int x; rand int y; rand int alias_value;
+    constraint x in [0..10];
+    constraint y in [0..10];
+    constraint alias_value == x;
+    constraint x + y == 10;
+    constraint x * y <= 20;
+    constraint x < y;
+  };
+};
+"#).unwrap();
+        for seed in 1..=80 {
+            let result = engine::run_scenario(&model, "a", seed);
+            let step = &result.steps[0];
+            let x = value(&step.fields, "x");
+            let y = value(&step.fields, "y");
+            assert_eq!(value(&step.fields, "alias_value"), x, "seed {seed}");
+            assert!(x + y == 10 && x * y <= 20 && x < y, "seed {seed}: x={x}, y={y}");
+            assert_eq!(step.satisfied, step.total, "seed {seed}");
+            assert!(step.unevaluated.is_empty(), "seed {seed}");
+            let repeated = engine::run_scenario(&model, "a", seed);
+            assert_eq!(step.fields, repeated.steps[0].fields, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn bounded_relation_search_does_not_claim_contradictory_conjunction() {
+        let (satisfied, total, _, _) = solve(r#"
+component pss_top {
+  action a {
+    rand int x; rand int y;
+    constraint x in [0..5];
+    constraint y in [0..5];
+    constraint x + y == 10;
+    constraint x < y;
+  };
+};
+"#);
+        assert!(satisfied < total);
+    }
 
     /// Solve `src` as root action `a` and return `(satisfied, total, fields,
     /// unsatisfied)`.
