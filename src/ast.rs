@@ -563,6 +563,15 @@ impl Expr {
             }
             Expr::Binary(op, a, b) => {
                 let x = a.eval_const(consts)?;
+                match op.as_str() {
+                    "&&" => return if x == 0 { Some(0) } else {
+                        b.eval_const(consts).map(|y| i64::from(y != 0))
+                    },
+                    "||" => return if x != 0 { Some(1) } else {
+                        b.eval_const(consts).map(|y| i64::from(y != 0))
+                    },
+                    _ => {}
+                }
                 let y = b.eval_const(consts)?;
                 match op.as_str() {
                     "+" => Some(x + y),
