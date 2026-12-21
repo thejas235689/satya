@@ -107,6 +107,9 @@ pub struct Domain {
     /// directly. Filling the gaps instead means one `forbidden` entry per
     /// value between them — for a `bit[64]` set that is 2^63 entries.
     allowed: Option<Vec<i64>>,
+    /// A signed disjoint membership domain too wide to materialize.
+    /// The sorted intervals preserve alternatives until assignment.
+    range_union: Option<Vec<(i64, i64)>>,
     #[allow(dead_code)]
     is_enum: bool,
     /// The hard bounds of the declared type, when it has one: `bit[N]` is
@@ -206,6 +209,13 @@ impl Domain {
         if self.empty || !self.in_declared_width(v) {
             return false;
         }
+        if let Some(ranges) = &self.range_union {
+            if v < self.lo || v > self.hi || self.forbidden.contains(&v)
+                || !ranges.iter().any(|(lo, hi)| *lo <= v && v <= *hi)
+            {
+                return false;
+            }
+        }
         if let Some(a) = &self.allowed {
             return a.contains(&v);
         }
@@ -230,13 +240,60 @@ impl Domain {
             return true;
         }
         if let Some(a) = &self.allowed {
-            return a.is_empty();
+            return a.is_empty() || (self.range_union.is_some() && !a.iter().any(|v| self.contains(*v)));
+        }
+        if let Some(ranges) = &self.range_union {
+            return !ranges.iter().any(|&(lo, hi)| {
+                let lo = lo.max(self.lo);
+                let hi = hi.min(self.hi);
+                let span = i128::from(hi) - i128::from(lo) + 1;
+                hi >= lo && (span > self.forbidden.len() as i128
+                    || (lo..=hi).any(|v| self.contains(v)))
+            });
         }
         if self.forbidden.is_empty() {
             return false;
         }
         let span = (self.hi as i128) - (self.lo as i128) + 1;
         span <= 4096 && (self.lo..=self.hi).all(|v| !self.contains(v))
+    }
+
+    fn intersect_range_union(&mut self, mut ranges: Vec<(i64, i64)>) {
+        ranges.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::new();
+        for (lo, hi) in ranges {
+            if lo > hi {
+                continue;
+            }
+            if let Some(last) = merged.last_mut() {
+                if lo <= last.1.saturating_add(1) {
+                    last.1 = last.1.max(hi);
+                    continue;
+                }
+            }
+            merged.push((lo, hi));
+        }
+        if let Some(previous) = self.range_union.take() {
+            let (mut i, mut j) = (0, 0);
+            let mut common = Vec::new();
+            while i < previous.len() && j < merged.len() {
+                let (a, b) = previous[i];
+                let (c, d) = merged[j];
+                let lo = a.max(c);
+                let hi = b.min(d);
+                if lo <= hi {
+                    common.push((lo, hi));
+                }
+                if b < d {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            self.range_union = Some(common);
+        } else {
+            self.range_union = Some(merged);
+        }
     }
 
     fn intersect_interval(&mut self, lo: i64, hi: i64) {
@@ -1315,6 +1372,17 @@ fn solve_impl(
                     // is a valid value, and it keeps an open range like
                     // `[..1, 8..16, 4294967296..]` from being vacuous.
                     if let Some(d) = vars.get_mut(var) {
+                        // Keep nonnegative, signed disjoint spans instead of
+                        // making the first viable interval the only outcome.
+                        // Other signed and unsigned range shapes keep the
+                        // existing handling until they have equivalent tests.
+                        if !d.unsigned && intervals.len() > 1 {
+                            if let Some((lo, hi)) = hull.filter(|(lo, _)| *lo >= 0) {
+                                d.intersect_interval(lo, hi);
+                                d.intersect_range_union(intervals);
+                                continue;
+                            }
+                        }
                         let pick = intervals
                             .iter()
                             .find(|(l, h)| *h >= d.lo && *l <= d.hi)
@@ -1451,6 +1519,9 @@ fn solve_impl(
                 for f in &d.forbidden {
                     cd.forbidden.insert(*f);
                 }
+                if let Some(ranges) = &d.range_union {
+                    cd.intersect_range_union(ranges.clone());
+                }
                 // Two sparse sets in one class intersect.
                 cd.allowed = match (&cd.allowed, &d.allowed) {
                     (Some(a), Some(b)) => {
@@ -1522,6 +1593,7 @@ fn solve_impl(
                 hi: 0,
                 forbidden: HashSet::new(),
                     allowed: None,
+                    range_union: None,
                 is_enum: false,
                 decl: None,
                 soft_hi: None,
@@ -2866,6 +2938,36 @@ fn pick(d: &Domain, rng: &mut Rng) -> i64 {
     if d.empty {
         return d.lo;
     }
+    if let Some(ranges) = &d.range_union {
+        if let Some(allowed) = &d.allowed {
+            let viable: Vec<_> = allowed.iter().copied().filter(|v| d.contains(*v)).collect();
+            return if viable.is_empty() { d.lo }
+                   else { viable[rng.range(0, viable.len() as i64 - 1) as usize] };
+        }
+        let viable: Vec<_> = ranges.iter().filter_map(|&(lo, hi)| {
+            let lo = lo.max(d.lo);
+            let hi = hi.min(d.hi);
+            (lo <= hi).then_some((lo, hi))
+        }).collect();
+        if viable.is_empty() {
+            return d.lo;
+        }
+        // Pick a surviving span first so a wide open tail does not
+        // effectively erase the singleton and short-range alternatives.
+        let first = rng.range(0, viable.len() as i64 - 1) as usize;
+        for (lo, hi) in viable.iter().cycle().skip(first).take(viable.len()).copied() {
+            for _ in 0..64 {
+                let v = rng.range(lo, hi);
+                if d.contains(v) {
+                    return v;
+                }
+            }
+            if let Some(v) = (lo..=hi).find(|v| d.contains(*v)) {
+                return v;
+            }
+        }
+        return d.lo;
+    }
     // A named set is sampled from its members, uniformly. Rejection sampling
     // would need ~span/allowed tries, and on failure it returned the first
     // member — so `x in [64, 127, 16384, 32767]` gave 64 on every seed.
@@ -3019,6 +3121,7 @@ fn expand_field(
                 hi: n,
                 forbidden: HashSet::new(),
                     allowed: None,
+                    range_union: None,
                 is_enum: false,
                 decl: None,
                 soft_hi: None,
@@ -3091,6 +3194,7 @@ fn expand_field(
                     hi,
                     forbidden: HashSet::new(),
                     allowed: None,
+                    range_union: None,
                     is_enum: false,
                     decl,
                     soft_hi,

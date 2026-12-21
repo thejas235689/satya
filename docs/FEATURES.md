@@ -163,9 +163,9 @@ between the other buckets, and each Notes cell says why:
 | 71 | Sequence monitor activity statement | yes |  |
 | 72 | Concat monitor activity statement | yes |  |
 | 73 | Eventually monitor activity statement | yes |  |
-| 74 | Overlap monitor activity statement | partial | true interleaving is not modelled (documented limitation reproduces) — `overlap` matches a strictly sequential trace because the branches are matched independently. |
+| 74 | Overlap monitor activity statement | partial | matches concrete direct leaves from different branches of an explicit parallel group; sequential steps, separate groups, and merely scheduled steps do not establish overlap. Compound/fine-grained timing is not modeled. |
 | 75 | Select monitor activity statement | yes |  |
-| 76 | Schedule monitor activity statement | partial | as overlap, the branches are matched independently (documented limitation reproduces) — the schedule monitor matched a strictly sequential trace, 1 hit where 0 is required. |
+| 76 | Schedule monitor activity statement | partial | schedule matches disjoint realizations without requiring temporal overlap; the distinct overlap statement requires explicit parallel evidence. |
 | 77 | Monitor traversal statement | worse | monitor traversal matches nothing — 0 hits by type and by handle against 1 for the flat control. |
 | 78 | Monitor constraints | yes | a monitor's `constraint { }` filters the match: a realization whose bound values violate it is discarded, and its covergroups are not sampled. |
 | 79 | type extension | worse | the extension's `exec` block never runs, so the attribute it adds stays unusable (`ext_field=0`). |
