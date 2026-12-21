@@ -491,7 +491,7 @@ fi
 # `import solve function fp::twice;` names a function with no PSS body. Per the
 # standard the call must invoke the foreign API; with no binding available the
 # tool must say so rather than invent a value. The control model, with the body
-# present and no qualifier, shows what the call should yield.
+# present under the same scoped qualifier, shows what that call yields.
 # ==========================================================================
 model s86_proto <<'PSS'
 package fp {
@@ -507,81 +507,70 @@ package fp {
   function int twice(int x) { return (x * 2); }
 }
 component c {
+  import solve function fp::twice;
   action a { int r; exec post_solve { r = twice(21); } };
 };
 PSS
-tr_run s86_proto a; r86=$(field "$TR" 0 r); w86=$(grep -c 'Warnings' "$TR")
-tr_run s86_ctl a;   r86c=$(field "$TR" 0 r)
-if is "$r86" "$r86c"; then
+tr_run s86_proto a; proto86=$TR; r86=$(field "$proto86" 0 r)
+tr_run s86_ctl a; ctl86=$TR; r86c=$(field "$ctl86" 0 r)
+if [ -z "$r86" ] && is "$r86c" 42 &&
+   grep -Fq '[UNRESOLVED]' "$proto86" &&
+   grep -Fq 'cannot execute `fp::twice`: no foreign binding is available on the solve platform' "$proto86" &&
+   grep -Eq '^concrete steps[[:space:]]*:[[:space:]]*0$' "$proto86" &&
+   grep -Eq '^concrete steps[[:space:]]*:[[:space:]]*1$' "$ctl86" &&
+   grep -Eq '^warnings[[:space:]]*:[[:space:]]*0$' "$ctl86"; then
   pass 86 "imported function qualifiers"
 else
-  fail 86 "imported function qualifiers" \
-    "the imported prototype silently yields $r86 with $w86 diagnostic block(s); the same call with a body present yields $r86c — the tool invents 0 instead of reporting the missing foreign binding"
+  fail 86 "imported function qualifiers"     "expected an unresolved unbound import and a concrete portable import returning 42; observed fields ${r86:-<missing>} and ${r86c:-<missing>}"
 fi
 
 # ==========================================================================
-# 87 — Import class declaration (PSS 22.4.2.1)
-# The declaration must be accepted, and a field of the imported class type must
-# be instantiable in a component scope. Tried in four spellings.
+# 87 — Import class declaration (PSS 3.1 `20.4.3.1, Syntax 97)
+# A bare prototype is legal. Its value is not defined without a foreign
+# binding. The legacy spellings and expected identity return were not
+# requirements of Syntax 97; keep a separate executable local control.
 # ==========================================================================
-model s87_a <<'PSS'
-package fp { import class foreign_c; }
-component c {
-  fp::foreign_c h;
-  action a { int r; exec post_solve { r = 1; } };
-};
-PSS
-model s87_b <<'PSS'
-package fp { class foreign_c; }
-component c {
-  import class fp::foreign_c;
-  fp::foreign_c h;
-  action a { int r; exec post_solve { r = 1; } };
-};
-PSS
-model s87_c <<'PSS'
-component c {
-  import class foreign_c;
-  action a { int r; exec post_solve { r = 1; } };
-};
-PSS
-model s87_d <<'PSS'
+model s87 <<'PSS'
 package fp {
   import class foreign_c {
-    function int get(int a);
+    int get(int value);
   }
 }
+function int get(int value) { return value + 2; }
 component c {
   fp::foreign_c h;
-  action a { int r; exec post_solve { r = h.get(7); } };
+  action imported_case { int r; exec post_solve { r = h.get(7); } };
+  action local_control { int r; exec post_solve { r = get(7); } };
 };
 PSS
-n87=0
-for m in s87_a s87_b s87_c s87_d; do
-  parse_ok "$m" && n87=$((n87 + 1))
-done
-if [ "$n87" -eq 4 ]; then
-  tr_run s87_d a; r87=$(field "$TR" 0 r)
-  if is "$r87" 7; then
-    pass 87 "import class declaration"
+if parse_ok s87; then
+  tr_run s87 imported_case
+  r87=$(field "$TR" 0 r)
+  if [ -z "$r87" ] && msg "$TR" '[UNRESOLVED]' &&
+     msg "$TR" 'cannot execute `fp::foreign_c::get`: no foreign binding is available'; then
+    tr_run s87 local_control
+    r87c=$(field "$TR" 0 r)
+    if is "$r87c" 9 && ! msg "$TR" '[UNRESOLVED]'; then
+      pass 87 "import class declaration"
+    else
+      fail 87 "import class declaration" "equivalent local function returned $r87c, expected 9"
+    fi
   else
     fail 87 "import class declaration" \
-      "all four spellings parse but the imported class method binds nothing: h.get(7)=$r87 (expected 7)"
+      "missing foreign binding must be diagnosed as unresolved with no returned value (observed $r87)"
   fi
 else
-  why87=$(grep -m1 '^error' "$TMP/s87_a.check" 2>/dev/null |
-    sed -e "s|$TMP/||" -e 's/^error: //')
-  fail 87 "import class declaration" \
-    "$((4 - n87)) of 4 spellings are a parse error (${why87:-no diagnostic}); the declaration is never accepted, so no imported-class field can be instantiated"
+  fail 87 "import class declaration" "$(head -1 "$TMP/s87.check")"
 fi
 
 # ==========================================================================
-# 88 — Target-template function implementation (PSS 22.5)
-# A function whose implementation is a target template must supply the value
-# the template computes — or, with no target backend able to evaluate it,
-# report that. Silently returning 0 is a confident wrong answer.
+# 88 — Target-template function implementation (PSS 3.1 §20.6)
+# The original audit model below asks nonvoid target code to return a value on
+# the solve platform, which the standard does not permit. Retain it as a
+# negative control: no fabricated result. A standard void C target template
+# must execute on the target, demonstrated by two distinct input/output pairs.
 # ==========================================================================
-model s88 <<'PSS'
+model s88_legacy <<'PSS'
 package tp {
   function int compute(int a) {
     exec body C = """
@@ -593,13 +582,40 @@ component c {
   action a { int r; exec post_solve { r = tp::compute(21); } };
 };
 PSS
-tr_run s88 a
-r88=$(field "$TR" 0 r); w88=$(grep -c 'Warnings' "$TR")
-if is "$r88" 42; then
+model s88 <<'PSS'
+package tp {
+  target C function void emit_twice(int value) = """
+    printf("satya_template_output=%lld\n", {{value}} * 2);
+  """;
+}
+component c {
+  action a {
+    int x;
+    exec post_solve { x = 21; }
+    exec body {
+      tp::emit_twice(x);
+      tp::emit_twice(7);
+    }
+  };
+};
+PSS
+tr_run s88_legacy a
+legacy_value=$(field "$TR" 0 r)
+if ! grep -q 'target-template implementation cannot execute on the solve platform' "$TR" ||
+   [ -n "$legacy_value" ]; then
+  fail 88 "target-template function implementation" "legacy nonvoid template obtained a fake solve-platform value or no diagnostic"
+elif ! command -v cc >/dev/null 2>&1; then
+  fail 88 "target-template function implementation" "C compiler unavailable; target execution not tested"
+elif ! "$SATYA" gen "$TMP/s88.pss" --action a --backend c -o "$TMP/target88.c" >"$TMP/gen88.log" 2>&1; then
+  fail 88 "target-template function implementation" "standard void C template could not generate target code"
+elif ! cc -std=c11 -Werror=implicit-function-declaration "$TMP/target88.c" -o "$TMP/target88" >"$TMP/cc88.log" 2>&1; then
+  fail 88 "target-template function implementation" "generated target C did not compile"
+elif ! "$TMP/target88" >"$TMP/run88.log" 2>&1; then
+  fail 88 "target-template function implementation" "generated target C did not execute successfully"
+elif [ "$(grep '^satya_template_output=' "$TMP/run88.log")" = "$(printf 'satya_template_output=42\nsatya_template_output=14')" ]; then
   pass 88 "target-template function implementation"
 else
-  fail 88 "target-template function implementation" \
-    "the template body is neither evaluated nor reported: tp::compute(21)=$r88 (expected 42) with $w88 diagnostic block(s)"
+  fail 88 "target-template function implementation" "generated target did not produce 42 and 14 for inputs 21 and 7"
 fi
 
 # ==========================================================================

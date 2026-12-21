@@ -21,6 +21,8 @@ simulation, emulation or post-silicon bring-up without changing the model.
 ---
 
 > **Verified coverage — read this before trusting the feature list.**
+> See the [current proof scope and legacy comparison](docs/FEATURE_PROOF_SCOPE.md).
+> A passing row is not a claim of full PSS conformance.
 > Every construct Satya claims is judged on **observed behaviour**, never on
 > whether it parsed. On the **v0.75.0** build the behavioural harness
 > (`tests/feature_proof/run_all.sh`) reports **128 pass / 34 fail of 162

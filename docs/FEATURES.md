@@ -105,7 +105,7 @@ between the other buckets, and each Notes cell says why:
 | 13 | chandle declaration | yes | a chandle carries an opaque id, distinct per attribute and seed-stable: `h == h` is 1 and two different chandles compare 0. No other chandle operation is modelled. Fixed in 0.68.0; re-verified on 0.75.0 — the previous note's `h == h` → 0 no longer reproduces. |
 | 14 | struct declaration | worse | the inherited member binds nothing — `d.n` constrained to 6 reads back 0 (nested members do bind). |
 | 15 | Collection data types | worse | collection size is wrong (`sz_st=3` for a 2-element list) and `set<int>` keeps a duplicate (7 pushed twice). |
-| 16 | ref declaration | partial | reference semantics are not modelled (documented limitation reproduces) — a write through the alias does not propagate (`alias_r.v=99`, `real_obj.v=42`). |
+| 16 | ref declaration | partial | Proof covers explicitly bound local references to named child components passed to a native function during initialization. The primary and control instances retain values 99 and 7. This does not establish other reference kinds, arrays, or general reference conformance. |
 | 17 | User-defined type declaration | yes |  |
 | 18 | cast operation | yes | the cast applies the target type's width: `(bit[8])300` is 44, `(bit)5` is 1, `(int)x` is a no-op. |
 | 19 | Expressions and operators | yes |  |
@@ -236,3 +236,20 @@ between the other buckets, and each Notes cell says why:
 | 144 | Primitive operation implementation functions | partial | a user-supplied `read32` is used for the primitive call, but the primitives are still implemented in the engine rather than delegated to an executor instance (documented limitation reproduces). |
 | 145 | PSS register definition | yes | `reg_c<R, ACC, SZ>` declarations plus the register access functions over a register store. |
 | 146 | PSS register group definition | partial | `reg_group_c` is accepted and register access works; the group's own `get_offset_of_*` functions are not evaluated (documented limitation reproduces). |
+
+### Audit fixture correction: row 16
+
+The earlier row used an unbound reference to a plain-data struct declared as an
+action field. Under the [PSS 3.1 LRM §§7.10–7.10.1](https://www.accellera.org/images/downloads/standards/pss/Portable_Test_Stimulus_Standard_v3.1.pdf#page=93),
+plain-data types are not valid reference targets and an uninitialized
+reference is null. The old fixture therefore was not a valid positive
+write-through test. It remains recoverable in [the recorded prior
+revision](https://github.com/thejas235689/satya/blob/2f35968546314810bf22376b91e85db25446929d/tests/feature_proof/slice-1/c16_ref_decl.pss).
+
+Both row-16 fixtures now use two explicitly bound local component references.
+A native function writes their scalar fields in component initialization,
+as permitted under [§20.7.3.1](https://www.accellera.org/images/downloads/standards/pss/Portable_Test_Stimulus_Standard_v3.1.pdf#page=408).
+The proof requires that the subsequent action read back 99 from the first
+component and 7 from the other: a lone read of 99 would not detect loss of
+instance identity. This is a narrow positive runtime check, not proof of all
+reference semantics or proof that invalid reference declarations are rejected.

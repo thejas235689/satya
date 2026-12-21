@@ -668,23 +668,87 @@ c33() {
 }
 
 c34() {
-    local t tn tf ts
-    tn=$(solve "$TMP/c34_none.pss"); tf=$(solve "$TMP/c34_first.pss")
-    ts=$(solve "$TMP/c34_select.pss"); t=$(solve "$TMP/c34_branch.pss")
+    local policy report
+    command -v python3 >/dev/null || bad "python3 is required to verify structured join plans"
+    sed 's/join_none/join_all/' "$TMP/c34_none.pss" >"$TMP/c34_all.pss" \
+        || bad "failed to prepare join_all comparison model"
+    for policy in all branch first none select; do
+        if ! "$BIN" gen "$TMP/c34_$policy.pss" --action test --seed 1 --backend json \
+            >"$TMP/c34_$policy.json" 2>"$TMP/c34_error"; then
+            bad "join_$policy: JSON backend failed: $(cat "$TMP/c34_error")"
+        fi
+    done
 
-    [ "$(nsteps "$t")" = 4 ] || bad "join_branch model produced $(nsteps "$t") step(s), expected 4"
-    [ -z "$(step_field "$t" 2 group)" ] \
-        || bad "join_branch(L2): the statement after the block (L4: C) carries group '$(step_field "$t" 2 group)' — it is inside the concurrent group, and joins nothing; L5: D is the only step outside"
+    # A linearized plan may place C at different offsets by policy. Inspect the
+    # action and dependency ranges rather than assuming a fixed trace index.
+    if ! report=$(python3 -I - "$TMP" 2>&1 <<'PY'
+import json
+import sys
+from pathlib import Path
 
-    [ -z "$(step_field "$tf" 1 group)" ] \
-        || bad "join_first(1): the statement after the block (L4: C) carries group '$(step_field "$tf" 1 group)' — it is inside the group rather than gated by one completed branch"
-    [ -z "$(step_field "$tn" 1 group)" ] \
-        || bad "join_none: the statement after the block (L4: C) carries group '$(step_field "$tn" 1 group)'"
-    [ -z "$(step_field "$ts" 1 group)" ] \
-        || bad "join_select(1): the statement after the block (L4: C) carries group '$(step_field "$ts" 1 group)' — no branch was selected to gate it"
+def check(policy, condition, detail):
+    if not condition:
+        raise SystemExit(f"join_{policy}: {detail}")
 
-    [ "$tn" = "$tf" ] \
-        || bad "join_none and join_first(1) produce different traces; a run-time dependency and no dependency cannot be the same"
+for policy in ("all", "branch", "first", "none", "select"):
+    with (Path(sys.argv[1]) / f"c34_{policy}.json").open(encoding="utf-8") as source:
+        result = json.load(source)
+    steps = result["steps"]
+    names = "ABCD" if policy == "branch" else "ABC"
+    check(policy, sorted(step["action"] for step in steps) == list(names),
+          "expected each action exactly once")
+    check(policy, all(step["index"] == i and step["component"] == "pss_top"
+                      and step["unresolved"] is False for i, step in enumerate(steps)),
+          "expected concrete qualified steps with consistent indices")
+    plans = result.get("join_plans", [])
+    if policy == "all":
+        a, b, c = steps
+        check(policy, {a["action"], b["action"]} == {"A", "B"} and c["action"] == "C"
+              and a["mode"] == b["mode"] == "parallel" and a["group"] == b["group"] > 0
+              and c["mode"] == "sequential" and c["group"] == 0,
+              "C must follow both branches of the ordinary parallel group")
+        continue
+    check(policy, len(plans) == 1, "expected a single structured join plan")
+    plan = plans[0]
+    group = plan["group"]
+    check(policy, group > 0 and plan["policy"] == policy
+          and plan["evidence"] == "planning_only",
+          "expected a separate parallel group and the correct planning-only policy")
+    selected = plan["selected_branches"]
+    expected_count = 1 if policy in {"first", "select"} else None
+    check(policy, plan["count"] == expected_count, "incorrect completion count")
+    if policy == "branch":
+        check(policy, selected == [0], "only branch L2 (A) may gate C")
+    elif policy == "select":
+        check(policy, selected in ([0], [1]), "exactly one valid branch must be selected")
+    else:
+        check(policy, selected == [], "no branch may be statically preselected")
+
+    positions = {step["action"]: step["index"] for step in steps}
+    a, b, c = (positions[action] for action in "ABC")
+    ranges = plan["branch_steps"]
+    check(policy, ranges == [[a, a + 1], [b, b + 1]],
+          "expected distinct source-order branch ranges for L2 (A) and L3 (B)")
+    for i in (a, b):
+        check(policy, steps[i]["mode"] == "parallel" and steps[i]["group"] == group,
+              "A and B must both belong to the parallel group")
+    check(policy, plan["continuation_steps"] == [c, c + 1]
+          and steps[c]["mode"] == "sequential" and steps[c]["group"] == 0,
+          "C must be the continuation and outside the parallel group")
+    if selected:
+        check(policy, ranges[selected[0]][1] <= c < ranges[1 - selected[0]][0],
+              "the selected branch alone must precede C in the plan")
+    if policy == "none":
+        check(policy, c < min(a, b), "C must not require either branch to finish")
+    if policy == "branch":
+        d = positions["D"]
+        check(policy, d > max(a, b, c) and steps[d]["mode"] == "sequential"
+              and steps[d]["group"] == 0,
+              "D must follow the whole joined region in the enclosing sequence")
+PY
+    ); then
+        bad "join plan verification failed: $report"
+    fi
     return 0
 }
 
