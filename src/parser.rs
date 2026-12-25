@@ -870,9 +870,11 @@ impl Parser {
         // `enum E : int { ... }` — an explicit base type (PSS 12.4). The base
         // must be a type, so a declaration keyword such as `struct` is an error
         // rather than something to skip over.
+        let mut integer_base = None;
         if self.eat_punct(":") {
             let base = self.parse_type_ref()?;
             let leaf = base.name();
+            integer_base = Some(base);
             const NOT_A_TYPE: [&str; 12] = [
                 "struct", "component", "package", "enum", "action", "monitor",
                 "covergroup", "extend", "import", "typedef", "function", "task",
@@ -916,6 +918,7 @@ impl Parser {
         }
         self.eat_punct(";");
         Ok(EnumDecl {
+            integer_base,
             name: name.leaf(),
             variants,
             values,
@@ -932,7 +935,7 @@ impl Parser {
         if !is_extend {
             self.declare(&name);
         }
-        let template_params = self.parse_template_params()?;
+        let (template_params, _) = self.parse_template_params()?;
         let base = if self.eat_punct(":") {
             Some(self.parse_type_ref()?)
         } else {
@@ -1187,7 +1190,7 @@ impl Parser {
         }
         // `with { option.at_least = 2; }` — instance options (PSS 18.2.1).
         if self.eat_ident("with") && self.at_punct("{") {
-            self.skip_braced();
+            self.skip_braced()?;
         }
 
         if !self.eat_punct(";") {
@@ -1195,15 +1198,18 @@ impl Parser {
             self.skip_to_semicolon();
         }
 
-        // Fold an inline range into a proper `name in [lo..hi]` constraint.
-        let inline_constraint = inline.map(|rng| match rng {
-            Expr::InRange(_, lo, hi) => Expr::InRange(
-                Box::new(Expr::Path(Path::simple(name.clone()))),
-                lo,
-                hi,
-            ),
-            other => other,
-        });
+        if kind == MemberKind::Rand && matches!(ty.name().as_str(),
+            "float32" | "float64" | "chandle" | "map" | "set") {
+            return self.err(&format!("{} is not randomizable", ty.name()));
+        }
+        if ty.name() == "string" && inline.as_ref().is_some_and(|rng| match rng {
+            Expr::InRange(..) => true,
+            Expr::List(items) => items.iter().any(|x| matches!(x, Expr::Range(..))),
+            _ => false,
+        }) {
+            return self.err("a string domain cannot include a range");
+        }
+        let inline_constraint = inline.map(|rng| rhs_into_in(Expr::Path(Path::simple(name.clone())), rng));
 
         Ok(Some(Member {
             kind,
@@ -1363,7 +1369,7 @@ impl Parser {
         self.expect_punct(")")?;
         self.expect_punct("=")?;
         let body = match self.peek().kind.clone() {
-            TokKind::Str(body) => { self.bump(); body }
+            TokKind::Str(body) | TokKind::Template(body) => { self.bump(); body }
             _ => return Err(PssError::plain("expected a target-template code string")),
         };
         self.expect_punct(";")?;
@@ -1481,10 +1487,11 @@ impl Parser {
 
     /// Parse declaration-site template parameters such as
     /// `<struct TRAIT = mem_trait_s, struct CLAIM = mem_segment_s<TRAIT>>`.
-    fn parse_template_params(&mut self) -> PssResult<Vec<String>> {
+    fn parse_template_params(&mut self) -> PssResult<(Vec<String>, std::collections::HashMap<String, Expr>)> {
+        let mut defaults = std::collections::HashMap::new();
         let mut names = Vec::new();
         if !self.at_punct("<") {
-            return Ok(names);
+            return Ok((names, defaults));
         }
         self.bump();
         let mut depth = 1i32;
@@ -1511,8 +1518,15 @@ impl Parser {
                     }
                 }
                 if self.at_punct("=") {
-                    // Skip the default value, which may itself be templated.
+                    // Preserve integer defaults for instance-specific widths.
                     self.bump();
+                    if let Some(n) = pending_name.as_ref() {
+                        let save = self.pos;
+                        if let Ok(expr) = self.parse_expr(10) {
+                            if self.at_gt() || self.at_punct(",") { defaults.insert(n.clone(), expr); }
+                        }
+                        self.pos = save;
+                    }
                     let mut d = 0i32;
                     while !self.at_eof() {
                         if self.at_punct("<") {
@@ -1544,7 +1558,7 @@ impl Parser {
         if let Some(n) = pending_name.take() {
             names.push(n);
         }
-        Ok(names)
+        Ok((names, defaults))
     }
 
     // ---- constraints ---------------------------------------------------
@@ -1892,7 +1906,7 @@ impl Parser {
             self.bump();
             self.expect_punct("=")?;
             let text = match self.peek().kind.clone() {
-                TokKind::Str(text) => {
+                TokKind::Str(text) | TokKind::Template(text) => {
                     self.bump();
                     text
                 }
@@ -2286,6 +2300,11 @@ impl Parser {
             ("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/"), ("%=", "%"),
             ("&=", "&"), ("|=", "|"), ("^=", "^"), ("<<=", "<<"), (">>=", ">>"),
         ];
+        if matches!(&e, Expr::Index(_, idx) if matches!(**idx, Expr::Range(..)))
+            && (self.at_punct("=") || COMPOUND.iter().any(|(p, _)| self.at_punct(p))) {
+            self.exec_err = Some(PssError::new("substring assignment is not allowed",
+                self.toks[save].line, self.toks[save].col));
+        }
         if let Some((_, op)) = COMPOUND.iter().find(|(p, _)| self.at_punct(p)) {
             let op = op.to_string();
             self.bump();
@@ -2358,7 +2377,7 @@ impl Parser {
         if !is_extend {
             self.declare(&name);
         }
-        let template_params = self.parse_template_params()?;
+        let (template_params, parameter_defaults) = self.parse_template_params()?;
         let base = if self.eat_punct(":") {
             Some(self.parse_type_ref()?)
         } else {
@@ -2378,6 +2397,7 @@ impl Parser {
         self.expect_punct("}")?;
         self.eat_punct(";");
         Ok(ComponentDecl {
+            parameter_defaults,
             name,
             base,
             template_params,
@@ -2411,6 +2431,10 @@ impl Parser {
             }
             if self.at_ident("compile") {
                 self.parse_compile_directive()?;
+                continue;
+            }
+            if self.at_ident("bind") {
+                items.extend(self.parse_bind()?.into_iter().map(CompItem::Bind));
                 continue;
             }
             items.push(self.parse_comp_item()?);
@@ -2545,8 +2569,26 @@ impl Parser {
         if self.at_ident("pool") {
             return Ok(CompItem::Pool(self.parse_pool()?));
         }
-        if self.at_ident("bind") {
-            return Ok(CompItem::Bind(self.parse_bind()?));
+        // A component may cover a named monitor or declare its pattern
+        // inline. Keep the label as the inline instance's coverage key.
+        let label = if self.peek().ident().is_some() && self.peek_at(1).is_punct(":")
+            && self.peek_at(2).is_ident("cover") {
+            let label = self.expect_ident()?;
+            self.bump();
+            Some(label)
+        } else { None };
+        if self.at_ident("cover") && (label.is_some() || self.peek_at(1).is_punct("{")
+            || self.peek_at(2).is_punct(";") || self.peek_at(2).is_punct("::")) {
+            self.bump();
+            if self.at_punct("{") {
+                let name = label.unwrap_or_else(|| format!("__cover_{}", self.monitors.len()));
+                let pattern = self.parse_monitor_body(name.clone())?;
+                self.monitors.push(pattern);
+                return Ok(CompItem::Cover(name));
+            }
+            let monitor = self.parse_scoped_path()?.segments.join("::");
+            self.expect_punct(";")?;
+            return Ok(CompItem::Cover(monitor));
         }
         if self.at_ident("exec") {
             return Ok(CompItem::Exec(self.parse_exec()?));
@@ -2629,22 +2671,26 @@ impl Parser {
         Ok(PoolDecl { ty, name, count })
     }
 
-    fn parse_bind(&mut self) -> PssResult<BindDecl> {
+    fn parse_bind(&mut self) -> PssResult<Vec<BindDecl>> {
         self.expect_ident_named("bind")?;
         let pool = self.parse_scoped_path()?;
-        let mut wildcard = false;
-        let mut target = None;
-        if self.eat_punct("*") {
-            wildcard = true;
-        } else if !self.at_punct(";") {
-            target = Some(self.parse_scoped_path()?);
+        let list = self.eat_punct("{");
+        let mut binds = Vec::new();
+        loop {
+            let wildcard = self.eat_punct("*");
+            let target = if wildcard || (!list && self.at_punct(";")) {
+                None
+            } else {
+                let mut path = self.parse_scoped_path()?;
+                while self.eat_punct(".") { path.segments.push(self.expect_ident()?); }
+                Some(path)
+            };
+            binds.push(BindDecl { pool: pool.clone(), wildcard, target });
+            if !list || !self.eat_punct(",") { break; }
         }
+        if list { self.expect_punct("}")?; }
         self.expect_punct(";")?;
-        Ok(BindDecl {
-            pool,
-            wildcard,
-            target,
-        })
+        Ok(binds)
     }
 
     /// `override { type A with B; instance p with B; }` (PSS 20.5.1) — the
@@ -2700,7 +2746,7 @@ impl Parser {
         if !is_extend {
             self.declare(&name);
         }
-        let template_params = self.parse_template_params()?;
+        let (template_params, _) = self.parse_template_params()?;
         let base = if self.eat_punct(":") {
             Some(self.parse_type_ref()?)
         } else {
@@ -2712,6 +2758,7 @@ impl Parser {
         self.expect_punct("}")?;
         self.eat_punct(";");
         let ActionBody {
+            inline_covergroups,
             members,
             constraints,
             execs,
@@ -2720,6 +2767,7 @@ impl Parser {
             overrides,
         } = body;
         Ok(ActionDecl {
+            inline_covergroups,
             name,
             base,
             template_params,
@@ -2781,8 +2829,10 @@ impl Parser {
                 continue;
             }
             if self.at_ident("covergroup") {
+                let inline = self.peek_at(1).is_punct("{");
                 let cg = self.parse_covergroup()?;
-                self.covergroups.push(cg);
+                if inline { body.inline_covergroups.push(cg); }
+                else { self.covergroups.push(cg); }
                 continue;
             }
             if self.at_ident("monitor") {
@@ -3277,7 +3327,7 @@ impl Parser {
                     // `bind <handle> {<port>, <port>};` — hierarchical resource
                     // binding (LRM Example 102). Recorded as a binding with no
                     // flow target; the engine does not model resource ports.
-                    self.skip_braced();
+                    self.skip_braced()?;
                 } else if !self.at_punct(";") {
                     match self.parse_handle_path() {
                         Ok(t) => to = Some(t),
@@ -3670,7 +3720,7 @@ impl Parser {
                 // *high* bound, not the low one.
                 let open_low = self.eat_punct("..");
                 let lo = if open_low {
-                    Expr::Int(i64::MIN)
+                    Expr::OpenLow
                 } else {
                     self.parse_expr(0)?
                 };
@@ -3883,6 +3933,10 @@ impl Parser {
                 self.bump();
                 Ok(Expr::Float(f))
             }
+            TokKind::Template(s) => {
+                self.bump();
+                Ok(Expr::Template(s))
+            }
             TokKind::Str(s) => {
                 self.bump();
                 Ok(Expr::Str(s))
@@ -4070,6 +4124,10 @@ impl Parser {
             self.bump();
             let _ = self.parse_type_ref();
         }
+        self.parse_monitor_body(name)
+    }
+
+    fn parse_monitor_body(&mut self, name: String) -> PssResult<Monitor> {
         self.expect_punct("{")?;
         let mut pattern = MonStmt::Empty;
         let mut covergroups = Vec::new();
@@ -4107,6 +4165,9 @@ impl Parser {
                     }
                     self.expect_punct("}")?;
                     self.eat_punct(";");
+                } else {
+                    constraints.push(self.parse_expr(0)?);
+                    self.expect_punct(";")?;
                 }
                 continue;
             }
@@ -4305,6 +4366,15 @@ impl Parser {
         }
         // `<type> <handle>;` declares a handle; `<handle>;` traverses it.
         let first = self.expect_ident()?;
+        if self.eat_ident("with") {
+            let cond = if self.at_punct("{") { self.parse_constraint_set()? } else { self.parse_expr(0)? };
+            self.eat_punct(";");
+            return Ok(MonStmt::Traverse {
+                action: handles.get(&first).cloned().unwrap_or_else(|| first.clone()),
+                handle: Some(first),
+                cond: Some(cond),
+            });
+        }
         if matches!(self.peek().kind, TokKind::Ident(_)) {
             let handle = self.expect_ident()?;
             self.eat_punct(";");
@@ -4390,7 +4460,7 @@ fn rhs_into_in(lhs: Expr, rhs: Expr) -> Expr {
 
 fn starts_expr(t: &Token) -> bool {
     match &t.kind {
-        TokKind::Ident(_) | TokKind::Int(_) | TokKind::Str(_) => true,
+        TokKind::Ident(_) | TokKind::Int(_) | TokKind::Str(_) | TokKind::Template(_) => true,
         TokKind::Punct(p) => p == "(" || p == "!" || p == "-",
         _ => false,
     }
@@ -4409,7 +4479,7 @@ fn token_text(t: &Token) -> String {
         TokKind::Ident(s) => s.clone(),
         TokKind::Int(v) => v.to_string(),
         TokKind::Float(f) => f.to_string(),
-        TokKind::Str(s) => format!("\"{}\"", s),
+        TokKind::Str(s) | TokKind::Template(s) => format!("\"{}\"", s),
         TokKind::Punct(p) => p.clone(),
         TokKind::Eof => String::new(),
     }
@@ -4424,7 +4494,7 @@ fn describe_kind(k: &TokKind) -> String {
         TokKind::Ident(s) => format!("`{}`", s),
         TokKind::Int(v) => format!("`{}`", v),
         TokKind::Float(f) => format!("`{}`", f),
-        TokKind::Str(s) => format!("\"{}\"", s),
+        TokKind::Str(s) | TokKind::Template(s) => format!("\"{}\"", s),
         TokKind::Punct(p) => format!("`{}`", p),
         TokKind::Eof => "end of input".to_string(),
     }
@@ -4457,6 +4527,7 @@ pub fn parse_expression(src: &str) -> PssResult<Expr> {
 /// `compile if` branch can contribute its own (PSS 22.3).
 #[derive(Default)]
 struct ActionBody {
+    inline_covergroups: Vec<Covergroup>,
     members: Vec<Member>,
     constraints: Vec<ConstraintBlock>,
     execs: Vec<ExecBlock>,
@@ -4470,6 +4541,7 @@ struct ActionBody {
 impl ActionBody {
     fn merge(&mut self, other: ActionBody) {
         self.members.extend(other.members);
+        self.inline_covergroups.extend(other.inline_covergroups);
         self.constraints.extend(other.constraints);
         self.execs.extend(other.execs);
         self.symbols.extend(other.symbols);

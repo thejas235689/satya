@@ -223,7 +223,7 @@ def report(rows):
         cnt = collections.Counter(r["status"] for r in subset)
         lines.append(f'| {ch} | {len(subset)} | {cnt["MATCH"]} | {cnt["REJECTED"]} | '
                      f'{cnt["GAP"]} | {cnt["ERROR"]} |')
-    lines.extend(["", "Gaps remain open even when the regression comparison succeeds.",
+    lines.extend(["",
                   "Scheduling checks examine generated plans. Only the two marked C models execute native code.",
                   "", "| Model | Section | Observation |", "|---|---|---|"])
     for r in rows:
@@ -238,8 +238,6 @@ def main():
     parser.add_argument("--satya", default=os.getenv("SATYA", "satya"))
     parser.add_argument("--out", type=Path, required=True, help="new directory for logs")
     parser.add_argument("--case", help="single filename stem, for example ex08_uart")
-    parser.add_argument("--regression", action="store_true",
-                        help="compare every observed issue with the reviewed gaps")
     args = parser.parse_args()
     exe = shutil.which(args.satya)
     if not exe:
@@ -273,26 +271,14 @@ def main():
             writer.writerow(dict(row, issues=" / ".join(row["issues"])))
     summary = report(rows)
     (out / "summary.md").write_text(summary)
-    print(summary.split("Gaps remain")[0])
+    print(summary.split("Scheduling checks")[0])
     print(f"Ran {len(rows)} models and {sum(r['solves'] for r in rows)} solve commands")
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as handle:
             handle.write(summary)
     if any(r["status"] == "ERROR" for r in rows):
         return 2
-    gaps = {r["case"]: {"issues": r["issues"], "failing_seeds": r["failing_seeds"]}
-            for r in rows if r["status"] == "GAP"}
-    if args.regression:
-        expected = json.loads((HERE / "known_gaps.json").read_text())
-        if args.case:
-            expected = {k: v for k, v in expected.items() if k in cases}
-        changed = [k for k in sorted(set(expected) | set(gaps)) if expected.get(k) != gaps.get(k)]
-        for k in changed:
-            print(f"Changed: {k} / expected {expected.get(k)} / observed {gaps.get(k)}")
-        if not changed:
-            print(f"No changes to the {len(gaps)} recorded gaps. These remain open.")
-        return int(bool(changed))
-    return int(bool(gaps))
+    return int(any(r["status"] == "GAP" for r in rows))
 
 
 if __name__ == "__main__":

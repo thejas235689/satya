@@ -52,6 +52,7 @@ pub enum TokKind {
     Float(f64),
     /// String literal (contents, without quotes).
     Str(String),
+    Template(String),
     /// Operator or punctuation, e.g. `::`, `==`, `{`, `..`.
     Punct(String),
     /// End of input.
@@ -298,7 +299,11 @@ impl Lexer {
                     }
                 }
                 out.push(Token {
-                    kind: TokKind::Str(s),
+                    kind: if triple && (s.contains("{%") || s.contains("{{")) {
+                        TokKind::Template(s)
+                    } else {
+                        TokKind::Str(s)
+                    },
                     line,
                     col,
                 });
@@ -511,13 +516,18 @@ impl Lexer {
         }
 
         // A based literal may follow the size: `64'd2`, `8'hFF`, `4'b1010`
-        // (PSS Syntax 1). The size is a width hint; the *value* is what the
-        // token carries, so the digits after the base character are the value.
+        // Keep only the stated number of low bits (PSS 3.1, 4.6.1).
         if self.peek() == Some('\'') {
             if let Some(nxt) = self.peek_at(1) {
                 if "bBoOdDhHsS".contains(nxt) {
                     self.bump(); // the apostrophe
-                    return self.lex_sized_number(line, col);
+                    let width = s.replace('_', "").parse::<u32>()
+                        .map_err(|_| PssError::new("invalid literal width", line, col))?;
+                    let token = self.lex_sized_number(line, col)?;
+                    return Ok(match token {
+                        TokKind::Int(v) if width < 64 => TokKind::Int((v as u64 & ((1u64 << width) - 1)) as i64),
+                        t => t,
+                    });
                 }
             }
         }

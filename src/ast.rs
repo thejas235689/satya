@@ -101,6 +101,7 @@ pub struct Member {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDecl {
+    pub integer_base: Option<TypeRef>,
     pub name: String,
     pub variants: Vec<String>,
     /// Declared value per variant, parallel to `variants` (PSS 12.4). A `None`
@@ -234,6 +235,7 @@ pub struct Function {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActionDecl {
+    pub inline_covergroups: Vec<Covergroup>,
     pub name: String,
     pub base: Option<TypeRef>,
     pub template_params: Vec<String>,
@@ -269,6 +271,7 @@ pub struct BindDecl {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentDecl {
+    pub parameter_defaults: std::collections::HashMap<String, Expr>,
     pub name: String,
     pub base: Option<TypeRef>,
     pub template_params: Vec<String>,
@@ -293,6 +296,7 @@ pub enum CompItem {
     Action(ActionDecl),
     Pool(PoolDecl),
     Bind(BindDecl),
+    Cover(String),
     Exec(ExecBlock),
     Constraint(ConstraintBlock),
     Enum(EnumDecl),
@@ -515,6 +519,10 @@ pub enum ActivityStmt {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
     Int(i64),
+    /// An omitted lower endpoint, distinct from the literal bit pattern 1<<63.
+    OpenLow,
+    /// Triple-quoted string with solve-platform formatting directives.
+    Template(String),
     /// A floating-point literal (PSS Syntax 1). Its value in the engine is the
     /// IEEE-754 bit pattern, as for `float_pkg`.
     Float(f64),
@@ -563,6 +571,7 @@ impl Expr {
     pub fn eval_const(&self, consts: &dyn Fn(&str) -> Option<i64>) -> Option<i64> {
         match self {
             Expr::Int(v) => Some(*v),
+            Expr::OpenLow => Some(i64::MIN),
             Expr::Bool(b) => Some(if *b { 1 } else { 0 }),
             Expr::Path(p) if p.segments.len() == 1 => consts(&p.segments[0]),
             Expr::Unary(op, e) => {
