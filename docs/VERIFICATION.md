@@ -2,7 +2,7 @@
 
 **Subject:** Satya 0.1.0, portable test-stimulus engine (Rust)
 **Verified against:**
-- *Portable Test and Stimulus Standard 3.0*, Accellera, August 2024 (485 pp.)
+- *Portable Test and Stimulus Standard 3.1*, Accellera
 - *PSS Workshop Examples, DVCon 2025* — 11 `.pss` files and 6 `.psf` project files
 
 **Date:** 21 October 2026

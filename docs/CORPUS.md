@@ -199,7 +199,7 @@ is executable by design, but the v0.75.0 baseline could not run it:
 
 So the honest figure for this tier is **0 of 113 tests checked, 0 passed** — not
 114/114. It is the largest single block of externally-authored PSS Satya has been
-run against, and it exercises 3.1 surface beyond the 3.0 standard this
+run against, and it exercises 3.1 surface beyond the 3.1 standard this
 implementation targets, but only its **parsing** has been exercised. Behavioural
 conformance is measured construct by construct instead, and it is materially
 lower: `tests/feature_proof/run_all.sh` reports **128 pass / 34 fail over 162

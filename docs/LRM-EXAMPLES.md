@@ -1,11 +1,11 @@
 # LRM Example Conformance
 
-Satya was run against **every code example in the PSS v3.0 standard**, extracted
+Satya was run against **every code example in the PSS v3.1 standard**, extracted
 automatically from the PDF, to check that the features the standard demonstrates
 are actually implemented.
 
-Source: *Portable Test and Stimulus Standard 3.0*, Accellera, August 2024
-(485 pp.). Extracted examples live in `examples/lrm/`.
+Source: *Portable Test and Stimulus Standard 3.1*, Accellera.
+Extracted examples live in `examples/lrm/`.
 
 ---
 
