@@ -13,6 +13,39 @@ approximated.
 
 ---
 
+## 0.90.0 — 2026-12-25
+
+The LRM example set is now the PSS 3.1 extraction
+
+`examples/lrm/` held the 197 examples extracted from the **3.0** document while
+the docs named 3.1. Re-extracted from the 3.1 PDF and swapped in:
+
+| | 3.0 set | 3.1 set |
+|---|---|---|
+| examples extracted | 188 | **213** |
+| models | 153 | **180** |
+| models parsed | 153/153 (100%) | **174/180 (96.7%)** |
+| scorable | 130/153 | 118/180 |
+
+Six models fail, and they cluster where the 3.0 examples never looked:
+
+| | |
+|---|---|
+| Ex141 | Inheriting and shadowing constraints — `unexpected 'constraint' at top level` |
+| Ex153 | Unique constraint on a list slice — same |
+| Ex288 | Function availability — `expected a function body` |
+| Ex333 | Function delegation to executor — `unexpected 'A' at top level` |
+| Ex354 | Implementing primitive operations — extraction artefact (`Figure` swept in) |
+| Ex366 | Target platform struct-based symbolics — `unexpected '{' at top level` |
+
+`docs/LRM-EXAMPLES.md` now records both figures and the note that a conformance
+number is only as good as the document it was taken from.
+
+**Proof:** the tree now measures **161 pass / 1 fail** (the single failure is
+row 88, which needs a C compiler this sandbox does not have). That jump is not
+from this commit — several PRs merged since v0.88.0 added `native_exec.rs` and
+substantial parser and solver work.
+
 ## 0.89.0 — 2026-12-25
 
 Target the PSS 3.1 standard
