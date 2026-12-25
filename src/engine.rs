@@ -7,6 +7,9 @@
 //! produces is backend-agnostic and can be replayed on a simulator, an
 //! emulator, a host processor (native C), or post-silicon hardware.
 
+mod text;
+mod inference;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::{Activity, ActivityStmt, Covergroup, ExecStmt, Expr, JoinSpec, MonStmt, Path};
@@ -597,6 +600,17 @@ fn run_scenario_impl(model: &Model, root_action: &str, seed: u64, native: bool)
                 .push(format!("root action `{}` not found in model", root_action));
         }
     }
+    // Component-scope cover statements observe the completed scenario.
+    if let Some(component) = top.as_ref().and_then(|t| model.components.get(t)) {
+        for name in &component.covers {
+            if let Some(m) = eng.find_monitor(Some(&component.name), name).cloned() {
+                eng.monitor_hits.entry(m.name.clone()).or_default();
+                eng.sample_monitor(&m);
+            } else {
+                eng.warnings.push(format!("unknown monitor `{name}` in component cover"));
+            }
+        }
+    }
     let pools = eng
         .pools
         .iter()
@@ -869,6 +883,63 @@ impl<'a> Engine<'a> {
         }
     }
 
+    fn sample_monitor(&mut self, m: &crate::ast::Monitor) {
+        let mut binds: BTreeMap<String, usize> = BTreeMap::new();
+        let mut hits: Vec<usize> = Vec::new();
+        let hit = self.match_monitor(
+            &m.pattern, m.component.as_deref(), 0, 0, &mut binds, &mut hits,
+        );
+        // A monitor constraint filters the match (PSS 19.4): a
+        // realization whose bound values violate it is not a
+        // realization. A constraint that cannot be evaluated
+        // does not reject the match.
+        let holds = m.constraints.iter().all(|c| {
+            let mut scope: BTreeMap<String, i64> = BTreeMap::new();
+            for (h, idx) in &binds {
+                if let Some(st) = self.steps.get(*idx) {
+                    for (k, v) in &st.fields {
+                        scope.insert(format!("{}.{}", h, k), *v);
+                    }
+                }
+            }
+            eval_condition_opt(c, &scope, self.model, self.seed) != Some(false)
+        });
+        if !holds {
+            self.warnings.push(format!(
+                "monitor `{}` matched but its constraints do not hold; the match is discarded (PSS 19.4)",
+                m.name
+            ));
+        }
+        if hit.is_some() && holds {
+            *self.monitor_hits.entry(m.name.clone()).or_insert(0) += 1;
+            let cgs = m.covergroups.clone();
+            // Only the steps the pattern actually matched — a
+            // gap allowed by `concat` is not part of the
+            // realization.
+            hits.sort_unstable();
+            hits.dedup();
+            let mut observed: Vec<BTreeMap<String, i64>> = hits
+                .iter()
+                .filter_map(|i| self.steps.get(*i))
+                .map(|st| st.fields.iter().cloned().collect())
+                .collect();
+            // Coverpoints in a monitor refer to its action
+            // handles (`w.core`), so bind those too.
+            for (h, idx) in &binds {
+                if let Some(st) = self.steps.get(*idx) {
+                    for v in observed.iter_mut() {
+                        for (k, val) in &st.fields {
+                            v.insert(format!("{}.{}", h, k), *val);
+                        }
+                    }
+                }
+            }
+            for v in observed {
+                self.sample_covergroups(&cgs, &v);
+            }
+        }
+    }
+
     fn walk_activity(
         &mut self,
         activity: &Activity,
@@ -879,6 +950,10 @@ impl<'a> Engine<'a> {
         ctx: &BTreeMap<String, i64>,
     ) {
         let Activity::Sequence(stmts) = activity;
+        let inferred = if mode == StepMode::Sequential {
+            self.infer_sequence(stmts)
+        } else { None };
+        let stmts = inferred.as_ref().unwrap_or(stmts);
         let mut i = 0;
         // `cover <type>;` has no body: it observes from that point to the end of
         // the enclosing activity (PSS 19.2).
@@ -898,62 +973,7 @@ impl<'a> Engine<'a> {
                     .clone()
                     .and_then(|n| self.find_monitor(self.monitor_scope(&component), &n).cloned());
                 match named {
-                    Some(m) => {
-                        let mut binds: BTreeMap<String, usize> = BTreeMap::new();
-                        let mut hits: Vec<usize> = Vec::new();
-                        let hit = self.match_monitor(
-                            &m.pattern, m.component.as_deref(), 0, 0, &mut binds, &mut hits,
-                        );
-                        // A monitor constraint filters the match (PSS 19.4): a
-                        // realization whose bound values violate it is not a
-                        // realization. A constraint that cannot be evaluated
-                        // does not reject the match.
-                        let holds = m.constraints.iter().all(|c| {
-                            let mut scope: BTreeMap<String, i64> = BTreeMap::new();
-                            for (h, idx) in &binds {
-                                if let Some(st) = self.steps.get(*idx) {
-                                    for (k, v) in &st.fields {
-                                        scope.insert(format!("{}.{}", h, k), *v);
-                                    }
-                                }
-                            }
-                            eval_condition_opt(c, &scope, self.model, self.seed) != Some(false)
-                        });
-                        if !holds {
-                            self.warnings.push(format!(
-                                "monitor `{}` matched but its constraints do not hold; the match is discarded (PSS 19.4)",
-                                m.name
-                            ));
-                        }
-                        if hit.is_some() && holds {
-                            *self.monitor_hits.entry(m.name.clone()).or_insert(0) += 1;
-                            let cgs = m.covergroups.clone();
-                            // Only the steps the pattern actually matched — a
-                            // gap allowed by `concat` is not part of the
-                            // realization.
-                            hits.sort_unstable();
-                            hits.dedup();
-                            let mut observed: Vec<BTreeMap<String, i64>> = hits
-                                .iter()
-                                .filter_map(|i| self.steps.get(*i))
-                                .map(|st| st.fields.iter().cloned().collect())
-                                .collect();
-                            // Coverpoints in a monitor refer to its action
-                            // handles (`w.core`), so bind those too.
-                            for (h, idx) in &binds {
-                                if let Some(st) = self.steps.get(*idx) {
-                                    for v in observed.iter_mut() {
-                                        for (k, val) in &st.fields {
-                                            v.insert(format!("{}.{}", h, k), *val);
-                                        }
-                                    }
-                                }
-                            }
-                            for v in observed {
-                                self.sample_covergroups(&cgs, &v);
-                            }
-                        }
-                    }
+                    Some(m) => self.sample_monitor(&m),
                     // No monitor of that name: observe the rest of the
                     // enclosing activity.
                     None => covered_from_here = true,
@@ -1093,7 +1113,11 @@ impl<'a> Engine<'a> {
             self.warnings.push("join_first count is unknown or out of range".into());
         }
         let mut overlap_starts = Vec::new();
-        for (k, b) in branches.iter().enumerate() {
+        let order = if mode == StepMode::Parallel && matches!(join, JoinSpec::All) {
+            self.stream_order(branches)
+        } else { None };
+        for k in order.unwrap_or_else(|| (0..branches.len()).collect()) {
+            let b = &branches[k];
             if gating[k] {
                 let start = self.steps.len();
                 self.walk_activity(b, component.to_string(), depth, mode, g, ctx);
@@ -2310,6 +2334,9 @@ impl<'a> Engine<'a> {
     /// a binary64 pattern. `None` means the expression is not a float at all.
     fn rhs_float_kind(&self, e: &Expr) -> Option<FloatKind> {
         match e {
+            Expr::Binary(op, a, b) if matches!(op.as_str(), "+" | "-" | "*" | "/") => {
+                (self.rhs_float_kind(a).is_some() || self.rhs_float_kind(b).is_some()).then_some(FloatKind::F64)
+            }
             Expr::Float(_) => Some(FloatKind::F64),
             Expr::Unary(op, x) if op == "-" || op == "+" => self.rhs_float_kind(x),
             Expr::Path(p) => {
@@ -2351,6 +2378,27 @@ impl<'a> Engine<'a> {
             .then_some(FloatKind::F64),
             _ => None,
         }
+    }
+
+    // Decode storage images before performing arithmetic, including mixed widths.
+    fn float_operand(&self, expr: &Expr, values: &BTreeMap<String, i64>) -> Option<f64> {
+        if let Expr::Binary(op, a, b) = expr {
+            if self.rhs_float_kind(expr).is_some() {
+                let (x, y) = (self.float_operand(a, values)?, self.float_operand(b, values)?);
+                return Some(match op.as_str() {
+                    "+" => x + y, "-" => x - y, "*" => x * y, "/" => x / y, _ => return None,
+                });
+            }
+        }
+        if let Expr::Unary(op, x) = expr {
+            if op == "-" { return Some(-self.float_operand(x, values)?); }
+        }
+        let bits = eval_value(expr, values, self.model, self.seed)?;
+        Some(match self.rhs_float_kind(expr) {
+            Some(FloatKind::F32) => f32::from_bits(bits as u32) as f64,
+            Some(FloatKind::F64) => f64::from_bits(bits as u64),
+            None => bits as f64,
+        })
     }
 
     /// Give every `chandle` attribute in scope a distinct opaque handle value
@@ -2429,7 +2477,16 @@ impl<'a> Engine<'a> {
             Expr::Binary(op, a, b) if op == "+" => {
                 Some(format!("{}{}", self.eval_string(a)?, self.eval_string(b)?))
             }
+            Expr::Method(recv, name, args) if args.is_empty() => match name.as_str() {
+                "upper" => Some(self.eval_string(recv)?.to_ascii_uppercase()),
+                "lower" => Some(self.eval_string(recv)?.to_ascii_lowercase()),
+                _ => None,
+            },
             Expr::Index(base, idx) => {
+                if let (Expr::Path(p), Expr::Int(i)) = (&**base, &**idx) {
+                    let key = format!("{}[{i}]", p.segments.join("."));
+                    if let Some(s) = self.strings.get(&key) { return Some(s.clone()); }
+                }
                 let s = self.eval_string(base)?;
                 let chars: Vec<char> = s.chars().collect();
                 let n = chars.len() as i64;
@@ -2591,52 +2648,20 @@ impl<'a> Engine<'a> {
                 if let crate::ast::Expr::Call(fname, fargs) = rhs {
                     if fname == "format" && !fargs.is_empty() {
                         if let crate::ast::Expr::Str(fmt) = &fargs[0] {
-                            let mut out = String::new();
-                            let mut it = fargs[1..].iter();
-                            let mut chars = fmt.chars().peekable();
-                            while let Some(c) = chars.next() {
-                                if c != '%' {
-                                    out.push(c);
-                                    continue;
-                                }
-                                match chars.next() {
-                                    Some('%') => out.push('%'),
-                                    Some('d') => {
-                                        if let Some(a) = it.next() {
-                                            if let Some(v) =
-                                                eval_value(a, values, self.model, self.seed)
-                                            {
-                                                out.push_str(&v.to_string());
-                                            }
-                                        }
-                                    }
-                                    Some('x') => {
-                                        if let Some(a) = it.next() {
-                                            if let Some(v) =
-                                                eval_value(a, values, self.model, self.seed)
-                                            {
-                                                out.push_str(&format!("{:x}", v));
-                                            }
-                                        }
-                                    }
-                                    Some('s') => {
-                                        if let Some(a) = it.next() {
-                                            if let Some(sv) = self.eval_string(a) {
-                                                out.push_str(&sv);
-                                            }
-                                        }
-                                    }
-                                    Some(o) => {
-                                        out.push('%');
-                                        out.push(o);
-                                    }
-                                    None => out.push('%'),
-                                }
-                            }
+                            let out = self.format_text(fmt, &fargs[1..], values);
                             self.strings.insert(base.clone(), out);
                             return Flow::Normal;
                         }
                     }
+                }
+                if self.assign_string_method(&base, rhs, values) { return Flow::Normal; }
+                if let Expr::Template(template) = rhs {
+                    if let Some(s) = text::repeat_text(template, values, self.model, self.seed) {
+                        self.strings.insert(base, s);
+                    } else {
+                        self.warnings.push("unsupported or excessive string directive".into());
+                    }
+                    return Flow::Normal;
                 }
                 if let Some(sv) = self.eval_string(rhs) {
                     self.strings.insert(base.clone(), sv);
@@ -2710,7 +2735,12 @@ impl<'a> Engine<'a> {
                         return Flow::Normal;
                     }
                 }
-                if let Some(v) = eval_value(rhs, values, self.model, self.seed) {
+                let numeric = if self.rhs_float_kind(rhs).is_some() && matches!(rhs, Expr::Binary(..) | Expr::Unary(..)) {
+                    self.float_operand(rhs, values).map(|v| v.to_bits() as i64)
+                } else {
+                    eval_value(rhs, values, self.model, self.seed)
+                };
+                if let Some(v) = numeric {
                     // A `float32` attribute stores a 32-bit IEEE-754 word, so the
                     // value it holds is the **binary32** pattern (PSS 6.1.1;
                     // `float_pkg`'s storage type is 4 bytes): 6.0 stores
@@ -2735,7 +2765,13 @@ impl<'a> Engine<'a> {
                     // `bit[4]` leaves 8 (PSS 7.2). This was not applied, so an
                     // over-wide value was stored verbatim.
                     let v = match self.exec_target_bits(&path.segments) {
-                        Some(n) if n > 0 && n < 64 => v & ((1i64 << n) - 1),
+                        Some(n) if n > 0 && n < 64 => {
+                            if self.exec_target_type(&path.segments).as_deref() == Some("int") {
+                                (v << (64 - n)) >> (64 - n)
+                            } else {
+                                (v as u64 & ((1u64 << n) - 1)) as i64
+                            }
+                        }
                         _ => v,
                     };
                     values.insert(base, v);
@@ -3958,7 +3994,24 @@ impl<'a> Engine<'a> {
             // A realized action owns its string fields, not the next action.
             self.strings.clear();
         }
+        let parts: Vec<_> = component.split('.').skip(1).map(String::from).collect();
+        let specialized = parts.split_last().and_then(|(instance, parents)| {
+            let widths = self.component_at(parents)?.instance_widths.get(instance)?.get(&action.name)?;
+            let mut specialized = action.clone();
+            for f in &mut specialized.fields {
+                if let Some(bits) = widths.get(&f.name) { f.bits = Some(*bits); }
+            }
+            Some(specialized)
+        });
+        let action = specialized.as_ref().unwrap_or(action);
         let foreign_calls_before = self.unavailable_foreign_calls;
+        let outer_strings = self.strings.clone();
+        for field in &action.fields {
+            if field.type_name == "string" && field.kind == FieldKind::Plain {
+                let initial = match &field.init { Some(Expr::Str(v)) => v.clone(), _ => String::new() };
+                self.strings.insert(field.name.clone(), initial);
+            }
+        }
 
         // Remember the action so an `exec` `randomize` can re-solve it, and the
         // component so an unqualified function call resolves against its
@@ -3978,7 +4031,15 @@ impl<'a> Engine<'a> {
         let mut input_records = HashMap::new();
         let mut input_values = BTreeMap::new();
         let mut missing_input_prefixes = Vec::new();
+        let mut initial_states = Vec::new();
         for f in action.fields.iter().filter(|f| f.kind == FieldKind::Input) {
+            if self.needs_initial_state(action, f) {
+                // Solve the initial payload with the first reader, including
+                // type constraints such as "initial -> level == 0".
+                input_values.insert(format!("{}.initial", f.name), 1);
+                initial_states.push(f);
+                continue;
+            }
             let (record, object) = self.consume(f);
             if let Some(object) = object {
                 for (key, value) in &object.values {
@@ -3997,13 +4058,15 @@ impl<'a> Engine<'a> {
             self.exec_stmts(&e.stmts, &mut pre);
         }
         pre.extend(input_values.clone());
-        let report = solver::solve_with(
+        let report = solver::solve_with_text(
             self.model,
             action,
             self.seed ^ (self.steps.len() as u64),
             extra,
             &pre,
+            &self.strings,
         );
+        self.strings.extend(report.assignment.strings);
 
         if let Some(rt) = &mut self.native {
             if report.satisfied != report.total || !report.unsupported.is_empty()
@@ -4108,6 +4171,7 @@ impl<'a> Engine<'a> {
         }
 
         if self.unavailable_foreign_calls != foreign_calls_before {
+            self.strings = outer_strings;
             // No valid stimulus: do not publish outputs or sample coverage.
             self.record_unresolved_step(&action.name, component, depth, mode, group);
             return;
@@ -4130,16 +4194,16 @@ impl<'a> Engine<'a> {
         if self.in_cover {
             let cgs = self.model.covergroups.clone();
             self.sample_covergroups(&cgs, &solved);
-            // A covergroup instantiated by this action (`cg inst1 (x);`) samples
-            // in this action's scope, with its formals bound to the instance's
-            // arguments (PSS 18.2, Syntax 64). Before this it bound nothing and
-            // never sampled.
-            if !action.covergroup_instances.is_empty() {
-                let insts = action.covergroup_instances.clone();
-                self.sample_covergroups(&insts, &solved);
-            }
         }
+        // Action-local instances sample once at traversal, including a leaf
+        // selected as the root, independently of an activity cover block.
+        self.sample_covergroups(&action.covergroup_instances, &solved);
 
+        for f in initial_states {
+            let mut record = self.allocate(f, &solved);
+            record.direction = "input";
+            input_records.insert(f.name.clone(), record);
+        }
         // Publish outputs only after evaluation, so an action cannot consume
         // itself. Reinsert input records in the original declaration order.
         let mut flow = Vec::new();
@@ -4189,13 +4253,14 @@ impl<'a> Engine<'a> {
             claims,
             unresolved: false,
         });
+        self.strings = outer_strings;
     }
 
     /// Publish an output and retain the numeric payload for later traversals.
     fn allocate(&mut self, f: &Field, values: &BTreeMap<String, i64>) -> FlowRecord {
         let ty = f.type_name.clone();
         let state = self.lookup_type(&ty).is_some_and(|t| t.keyword == "state");
-        let pool_index = self.pool_for_type(&ty);
+        let pool_index = self.port_pool(self.exec_action.as_ref(), f);
         let pool = pool_index.map(|i| self.pools[i].name.clone());
         let mut record = FlowRecord {
             field: f.name.clone(),
@@ -4279,7 +4344,7 @@ impl<'a> Engine<'a> {
         let (stream, state) = self.lookup_type(&ty)
             .map(|t| (t.keyword == "stream", t.keyword == "state"))
             .unwrap_or_default();
-        let pool_index = self.pool_for_type(&ty);
+        let pool_index = self.port_pool(self.exec_action.as_ref(), f);
         let pool = pool_index.map(|i| self.pools[i].name.clone());
         if let Some(records) = self.flow_produced.get_mut(&ty) {
             let mut matching = records.iter_mut().filter(|out| {
@@ -4387,8 +4452,18 @@ impl<'a> Engine<'a> {
         ));
     }
 
-    /// The pool an allocation or a consumption of `ty` uses: the one a static
-    /// `bind <pool> *;` names, else the first pool of that type (PSS 14.3).
+    /// Port-specific bindings take priority over the wildcard for the type.
+    fn port_pool(&self, action: Option<&Action>, port: &Field) -> Option<usize> {
+        if let Some(a) = action {
+            let target = format!("{}.{}", a.name, port.name);
+            if let Some(name) = self.pool_binds.get(&target) {
+                return self.pools.iter().position(|p| &p.name == name && p.type_name == port.type_name);
+            }
+        }
+        self.pool_for_type(&port.type_name)
+    }
+
+    /// Select the wildcard binding, then the first pool of this type.
     fn pool_for_type(&self, ty: &str) -> Option<usize> {
         if let Some(name) = self.pool_binds.get(ty) {
             if let Some(i) = self.pools.iter().position(|p| &p.name == name) {
@@ -4649,7 +4724,8 @@ fn collect_pools_into(
         for b in &c.binds {
             let pool = c.pools.iter().find(|p| p.name == b.pool);
             if let Some(pool) = pool {
-                binds.insert(pool.type_name.clone(), pool.name.clone());
+                let key = b.target.as_ref().filter(|n| n.contains('.')).unwrap_or(&pool.type_name);
+                binds.insert(key.clone(), pool.name.clone());
             }
         }
         for (_, ty) in &c.subcomponents {

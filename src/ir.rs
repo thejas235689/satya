@@ -255,6 +255,9 @@ pub struct Bind {
 
 #[derive(Debug, Clone)]
 pub struct Component {
+    pub covers: Vec<String>,
+    /// Instance -> action -> field -> width in bits.
+    pub instance_widths: HashMap<String, HashMap<String, HashMap<String, i64>>>,
     pub name: String,
     pub base: Option<String>,
     /// Set when the component is a register: `reg_c<R, ACC, SZ>` (PSS 24.11.1).
@@ -475,27 +478,54 @@ impl Model {
                 match it {
                     crate::ast::Item::Enum(e) => out.push(e),
                     crate::ast::Item::Package(p) => walk(&p.items, out),
+                    Item::Component(c) => {
+                        for item in &c.items {
+                            if let CompItem::Enum(e) = item { out.push(e); }
+                        }
+                    }
                     _ => {}
                 }
             }
         }
         walk(&file.items, &mut all_enums);
+        // Extensions continue their own enum's sequence. An empty declaration
+        // is legal until a variable actually needs its domain (PSS 3.1 §7.5).
+        all_enums.sort_by_key(|e| e.is_extend);
+        let mut sequences = HashMap::new();
         for e in all_enums {
-            {
-                let mut next: i64 = 0;
-                for (i, v) in e.variants.iter().enumerate() {
-                    let declared = e
-                        .values
-                        .get(i)
-                        .and_then(|o| o.as_ref())
-                        .and_then(|x| x.eval_const(&|_| None));
-                    let val = declared.unwrap_or(next);
-                    next = val + 1;
-                    lw.model.enum_values.insert(v.clone(), val);
-                    lw.model
-                        .enum_values
-                        .insert(format!("{}::{}", e.name, v), val);
+            let (next, limits, seen) = sequences.entry(&e.name).or_insert_with(||
+                (0i128, (i64::MIN as i128, i64::MAX as i128), std::collections::HashSet::new()));
+            if let Some(base) = &e.integer_base {
+                let unsigned = builtin_unsigned(&base.name()).unwrap_or(false);
+                let width = base.width.as_ref().and_then(|w| w.eval_const(&|n| lw.model.constants.get(n).copied()))
+                    .unwrap_or(if base.name() == "bit" { 1 } else { 32 }).clamp(1, 64);
+                let bound = 1i128 << (width - i64::from(!unsigned));
+                *limits = (if unsigned { 0 } else { -bound }, bound - 1);
+            }
+            for (v, declared) in e.variants.iter().zip(&e.values) {
+                let key = format!("{}::{}", e.name, v);
+                let value = match declared {
+                    None => *next,
+                    Some(x) => x.eval_const(&|n| lw.model.enum_values.get(&format!("{}::{}", e.name, n))
+                        .or_else(|| lw.model.constants.get(n)).copied())
+                        .ok_or_else(|| PssError::plain(format!("nonconstant enum item {key}")))? as i128,
+                };
+                if value < limits.0 || value > limits.1 {
+                    return Err(PssError::plain(format!("enum item {key} outside base range")));
                 }
+                if !seen.insert(value) || lw.model.enum_values.contains_key(&key) {
+                    return Err(PssError::plain(format!("duplicate enum name or value for {key}")));
+                }
+                *next = value + 1;
+                lw.model.enum_values.insert(v.clone(), value as i64);
+                lw.model.enum_values.insert(key, value as i64);
+            }
+        }
+        for field in lw.model.actions.values().flat_map(|a| &a.fields)
+            .chain(lw.model.types.values().flat_map(|t| &t.fields))
+            .chain(lw.model.components.values().flat_map(|c| &c.fields)) {
+            if matches!(&field.category, TypeCategory::Enum(v) if v.is_empty()) {
+                return Err(PssError::plain(format!("{} has an empty enum type", field.name)));
             }
         }
         lw.model.covergroups = file.covergroups.clone();
@@ -747,6 +777,9 @@ struct RawType {
 
 #[derive(Default)]
 struct RawComponent {
+    covers: Vec<String>,
+    parameters: Vec<String>,
+    defaults: HashMap<String, Expr>,
     /// `symbol` declarations, as (name, activity) (PSS 12.7).
     symbols: Vec<(String, crate::ast::Activity)>,
     overrides: Vec<crate::ast::OverrideDecl>,
@@ -894,6 +927,8 @@ impl Lowerer {
                 .entry(c.name.clone())
                 .or_insert_with(|| RawComponent {
                     name: c.name.clone(),
+                    parameters: c.template_params.clone(),
+                    defaults: c.parameter_defaults.clone(),
                     base: c.base.as_ref().map(|b| b.name()),
                     reg_access: "READWRITE".to_string(),
                     ..Default::default()
@@ -928,6 +963,7 @@ impl Lowerer {
                 CompItem::Member(m) => self.raw_components.get_mut(&c.name).unwrap().members.push(m.clone()),
                 CompItem::Action(a) => self.raw_components.get_mut(&c.name).unwrap().actions.push(a.clone()),
                 CompItem::Pool(p) => self.raw_components.get_mut(&c.name).unwrap().pools.push(p.clone()),
+                CompItem::Cover(n) => self.raw_components.get_mut(&c.name).unwrap().covers.push(n.clone()),
                 CompItem::Bind(b) => self.raw_components.get_mut(&c.name).unwrap().binds.push(b.clone()),
                 CompItem::Import(p) => {
                     let path = p.segments.join("::");
@@ -1487,6 +1523,15 @@ impl Lowerer {
                 }
                 constraints.extend(self.lower_constraints(&decl.constraints));
             }
+            // "initial" is an implicit, read-only state property. A first
+            // input traversal binds it to true. Ordinary writes default false.
+            if rt.keyword == "state" && !fields.iter().any(|f| f.name == "initial") {
+                fields.push(Field {
+                    name: "initial".into(), kind: FieldKind::Plain, type_name: "bool".into(),
+                    category: TypeCategory::Scalar, bits: Some(1), inline_constraint: None,
+                    array: None, init: None, elem_type: None, elem_bits: None,
+                });
+            }
             out.insert(
                 name.clone(),
                 DataType {
@@ -1501,10 +1546,31 @@ impl Lowerer {
         Ok(out)
     }
 
+    // Width expressions belong to a component instance. Do not overwrite
+    // the shared action declaration when two children use different widths.
+    fn action_widths(&self, child: &RawComponent, ty: &TypeRef) -> HashMap<String, HashMap<String, i64>> {
+        let mut params = self.model.constants.clone();
+        for (i, name) in child.parameters.iter().enumerate() {
+            let arg = i.checked_sub(ty.template_args.len()).and_then(|n| ty.const_args.get(n))
+                .or_else(|| child.defaults.get(name));
+            if let Some(value) = arg.and_then(|e| e.eval_const(&|n| params.get(n).copied())) {
+                params.insert(name.clone(), value);
+            }
+        }
+        child.actions.iter().map(|a| {
+            let widths = a.members.iter().filter_map(|m| {
+                let w = m.ty.width.as_ref()?.eval_const(&|n| params.get(n).copied())?;
+                Some((m.name.clone(), w))
+            }).collect();
+            (a.name.clone(), widths)
+        }).collect()
+    }
+
     fn build_components(&self) -> HashMap<String, Component> {
         let mut out = HashMap::new();
         for (name, rc) in &self.raw_components {
             let mut subcomponents = Vec::new();
+            let mut instance_widths = HashMap::new();
             let mut fields = Vec::new();
             let mut members = Vec::new();
             if let Some(base) = &rc.base {
@@ -1516,6 +1582,11 @@ impl Lowerer {
             for m in &members {
                 let leaf = self.model.resolve(&m.ty.name());
                 if self.component_names.iter().any(|n| n == &leaf) {
+                    if let Some(child) = self.raw_components.get(&leaf) {
+                        if !child.parameters.is_empty() {
+                            instance_widths.insert(m.name.clone(), self.action_widths(child, &m.ty));
+                        }
+                    }
                     subcomponents.push((m.name.clone(), leaf));
                 } else {
                     fields.push(self.lower_member(m));
@@ -1542,13 +1613,15 @@ impl Lowerer {
                 .map(|b| Bind {
                     pool: b.pool.leaf(),
                     wildcard: b.wildcard,
-                    target: b.target.as_ref().map(|t| t.leaf()),
+                    target: b.target.as_ref().map(|t| t.segments.join(".")),
                 })
                 .collect();
             out.insert(
                 name.clone(),
                 Component {
                     name: rc.name.clone(),
+                    covers: rc.covers.clone(),
+                    instance_widths,
                     base: rc.base.clone(),
                     reg_value_type: rc.reg_value_type.clone(),
                     reg_access: rc.reg_access.clone(),
@@ -1647,7 +1720,7 @@ impl Lowerer {
     fn lower_action(&self, a: &ActionDecl, owner: Option<String>) -> Action {
         let mut fields: Vec<Field> = Vec::new();
         let mut constraints = self.lower_constraints(&a.constraints);
-        let mut covergroup_instances: Vec<Covergroup> = Vec::new();
+        let mut covergroup_instances = a.inline_covergroups.clone();
         for m in &a.members {
             // `cg inst1 (x);` — an instance of a declared covergroup (PSS 18.2,
             // Syntax 64). It is not a data member: its coverpoints are bound to

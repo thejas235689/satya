@@ -15,6 +15,8 @@
 //! search tries to find a legal assignment. Models outside these bounds are
 //! not claimed solved solely by this fallback.
 
+mod strings;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::Expr;
@@ -48,6 +50,7 @@ const MAX_EXPAND_DEPTH: usize = 6;
 
 #[derive(Debug, Clone)]
 pub struct Assignment {
+    pub strings: BTreeMap<String, String>,
     pub values: BTreeMap<String, i64>,
 }
 
@@ -217,7 +220,7 @@ impl Domain {
             }
         }
         if let Some(a) = &self.allowed {
-            return a.contains(&v);
+            if !a.contains(&v) { return false; }
         }
         // The domain's own bounds are carried in the type's order, where an
         // unsigned 64-bit field's whole range is the pair (i64::MIN, i64::MAX).
@@ -240,7 +243,7 @@ impl Domain {
             return true;
         }
         if let Some(a) = &self.allowed {
-            return a.is_empty() || (self.range_union.is_some() && !a.iter().any(|v| self.contains(*v)));
+            return !a.iter().any(|v| self.contains(*v));
         }
         if let Some(ranges) = &self.range_union {
             return !ranges.iter().any(|&(lo, hi)| {
@@ -565,6 +568,7 @@ impl<'a> Env<'a> {
 pub fn eval(expr: &Expr, values: &BTreeMap<String, i64>, env: &Env) -> Option<i64> {
     match expr {
         Expr::Int(v) => Some(*v),
+        Expr::OpenLow => Some(i64::MIN),
         // A floating-point literal's value is its IEEE-754 bit pattern, as for
         // the `float_pkg` functions.
         Expr::Float(f) => Some(f.to_bits() as i64),
@@ -1206,7 +1210,12 @@ pub fn solve_with(
     extra: &[Expr],
     bindings: &BTreeMap<String, i64>,
 ) -> SolveReport {
-    solve_impl(model, action, seed, extra, bindings, true)
+    solve_with_text(model, action, seed, extra, bindings, &BTreeMap::new())
+}
+
+pub(crate) fn solve_with_text(model: &Model, action: &Action, seed: u64, extra: &[Expr],
+    bindings: &BTreeMap<String, i64>, text: &BTreeMap<String, String>) -> SolveReport {
+    solve_impl(model, action, seed, extra, bindings, text, true)
 }
 
 /// `allow_soft` false means the soft constraints are left out — used by the
@@ -1217,6 +1226,7 @@ fn solve_impl(
     seed: u64,
     extra: &[Expr],
     bindings: &BTreeMap<String, i64>,
+    text: &BTreeMap<String, String>,
     allow_soft: bool,
 ) -> SolveReport {
     let mut env = Env::new(model);
@@ -1232,8 +1242,11 @@ fn solve_impl(
             d.soft_hi = None;
         }
     }
+    let mut strings = strings::Strings::default();
+    strings.register(model, &action.fields, "", text, &mut vars, 0);
     let (mut constraints, mut soft_constraints, forall_unevaluated) =
         collect_constraints(model, action, &vars, extra, allow_soft);
+    strings.lower(constraints.iter_mut().chain(&mut soft_constraints), &mut vars);
     // Preserve Satya's historical fixture defaults only when the corresponding
     // intrinsic claim field has no model constraint or explicit pre-solve binding.
     for (name, alignment) in address_claim_parameters(model, action) {
@@ -1376,7 +1389,7 @@ fn solve_impl(
                                 }
                             }
                         } else {
-                            d.allowed = Some(allowed.clone());
+                            d.allowed = Some(allowed.iter().copied().filter(|v| d.contains(*v)).collect());
                         }
                     }
                 } else if !intervals.is_empty() {
@@ -1650,6 +1663,14 @@ fn solve_impl(
                                       &var_domain, &mut uf, &mut rng);
     }
 
+    // Implication repair must respect the sparse domain, even when an
+    // integer inside its hull would satisfy the arithmetic relation.
+    for (name, d) in &var_domain {
+        if d.is_enum && !d.is_empty() && values.get(name).is_some_and(|v| !d.contains(*v)) {
+            values.insert(name.clone(), pick(d, &mut rng));
+        }
+    }
+
     // Count satisfied atoms and resolve implications with the assignment.
     let mut check_values = values.clone();
     for (k, v) in bindings {
@@ -1725,11 +1746,11 @@ fn solve_impl(
         }
     }
     if allow_soft && soft_failed > 0 {
-        return solve_impl(model, action, seed, extra, bindings, false);
+        return solve_impl(model, action, seed, extra, bindings, text, false);
     }
 
     SolveReport {
-        assignment: Assignment { values },
+        assignment: Assignment { strings: strings.decode(&mut values), values },
         satisfied,
         total,
         unsupported,
@@ -2985,11 +3006,9 @@ fn pick(d: &Domain, rng: &mut Rng) -> i64 {
     // would need ~span/allowed tries, and on failure it returned the first
     // member — so `x in [64, 127, 16384, 32767]` gave 64 on every seed.
     if let Some(a) = &d.allowed {
-        if a.is_empty() {
-            return d.lo;
-        }
-        let i = rng.range(0, a.len() as i64 - 1);
-        return a[i as usize];
+        let eligible: Vec<_> = a.iter().copied().filter(|v| d.contains(*v)).collect();
+        if eligible.is_empty() { return d.lo; }
+        return eligible[rng.range(0, eligible.len() as i64 - 1) as usize];
     }
     if d.hi < d.lo {
         return d.lo;
@@ -3124,6 +3143,29 @@ fn collect_variables(model: &Model, action: &Action) -> BTreeMap<String, Domain>
     out
 }
 
+// Domain defaults follow §7.2.2 and §7.5. Intersect with the declared
+// width before choosing zero or the smallest member. Enum order is lexical.
+fn domain_default(model: &Model, field: &Field, limits: (i64, i64), variants: &[i64]) -> i64 {
+    let Some(expr) = &field.inline_constraint else {
+        return variants.first().copied().unwrap_or(0);
+    };
+    let env = Env::new(model);
+    let empty = BTreeMap::new();
+    let ranges = match expr {
+        Expr::InSet(_, items) => items.iter().flat_map(|e| set_item_intervals(e, &empty, &env)).collect(),
+        _ => set_item_intervals(expr, &empty, &env),
+    };
+    let contains = |v: i64| ranges.iter().any(|&(a,b)| a <= v && v <= b);
+    if !variants.is_empty() {
+        return variants.iter().copied().find(|&v| contains(v)).unwrap_or(variants[0]);
+    }
+    if contains(0) { return 0; }
+    ranges.into_iter().filter_map(|(a,b)| {
+        let start = a.max(limits.0);
+        (start <= b.min(limits.1)).then_some(start)
+    }).min().unwrap_or(0)
+}
+
 fn expand_field(
     model: &Model,
     field: &Field,
@@ -3218,27 +3260,31 @@ fn expand_field(
                         .and_then(|t| type_nbits(model, t)),
                 }
             });
-            let (lo, hi) = match (width, fixed) {
-                (Some(b), Some(v)) => (v, v),
-                (Some(b), None) if b >= 64 => (i64::MIN, i64::MAX),
-                (Some(b), None) => (0, (1i64 << b.clamp(1, 63)) - 1),
-                (None, Some(v)) => (v, v),
-                (None, None) => (0, DEFAULT_INT_MAX),
+            let unsigned = field.signature(model).is_unsigned();
+            let limits = match width {
+                Some(b) if b >= 64 => (i64::MIN, i64::MAX),
+                Some(b) if unsigned => (0, ((1u64 << b.clamp(1, 63)) - 1) as i64),
+                Some(b) => {
+                    let bound = 1i64 << (b.clamp(1, 63) - 1);
+                    (-bound, bound - 1)
+                }
+                None => keyword_range(&field.type_name).unwrap_or((0, DEFAULT_WIDEN_MAX)),
             };
-            // The declared width is a hard domain that no constraint may widen
-            // (PSS 6.1, 24.10.2). A fixed (non-`rand`) attribute keeps the
-            // value it is initialised with, so it gets no width of its own.
-            let decl = match (fixed.is_none(), width) {
-                (false, _) | (_, None) => None,
-                (true, Some(b)) if b >= 64 => Some((i64::MIN, i64::MAX)),
-                (true, Some(b)) => Some((0, (1i64 << b.clamp(1, 63)) - 1)),
+            let (lo, hi) = if let Some(mut v) = fixed {
+                if field.init.is_none() { v = domain_default(model, field, limits, &[]); }
+                (v, v)
+            } else if width.is_some() || field.inline_constraint.is_some() {
+                limits
+            } else {
+                (0, DEFAULT_INT_MAX)
             };
+            let decl = (fixed.is_none() && (width.is_some() || field.inline_constraint.is_some())).then_some(limits);
             // The `DEFAULT_INT_MAX` seed is a placeholder, not a declared
             // bound, so it is flagged for `intersect_interval` to replace. The
             // ceiling is the widest value the type itself can hold, so a
             // constraint on a `uint` may reach 4294967290 and one on an `int`
             // may not.
-            let soft_hi = if width.is_none() && fixed.is_none() {
+            let soft_hi = if width.is_none() && fixed.is_none() && field.inline_constraint.is_none() {
                 Some(
                     keyword_range(&field.type_name)
                         .map(|(_, hi)| hi)
@@ -3247,11 +3293,6 @@ fn expand_field(
             } else {
                 None
             };
-            // The declared signedness is what says how to read the value: for a
-            // `bit[64]` the same 64 bits are `18446744073709551615` or `-1`
-            // depending on it, so it is carried in the domain rather than
-            // inferred from the bits at the point of comparison.
-            let unsigned = field.signature(model).is_unsigned();
             out.insert(
                 path,
                 Domain {
@@ -3275,12 +3316,18 @@ fn expand_field(
             let vals: Vec<i64> = variants
                 .iter()
                 .enumerate()
-                .map(|(i, v)| model.enum_values.get(v).copied().unwrap_or(i as i64))
+                .map(|(i, v)| model.enum_values.get(&format!("{}::{}", field.type_name.rsplit("::").next().unwrap(), v))
+                    .or_else(|| model.enum_values.get(v)).copied().unwrap_or(i as i64))
                 .collect();
             let vmin = vals.iter().copied().min().unwrap_or(0);
             let vmax = vals.iter().copied().max().unwrap_or(0);
             let (lo, hi, allowed) = match fixed {
-                Some(v) => (v, v, None),
+                Some(_) => {
+                    let v = field.init.as_ref().and_then(|e| e.eval_const(&|n| model.enum_values.get(n)
+                        .or_else(|| model.constants.get(n)).copied()))
+                        .unwrap_or_else(|| domain_default(model, field, (vmin, vmax), &vals));
+                    (v, v, Some(vals))
+                }
                 None => (vmin, vmax, Some(vals)),
             };
             out.insert(
@@ -4022,7 +4069,11 @@ fn split_and(
                 let l = eval(lo, &none, env);
                 let h = eval(hi, &none, env);
                 match (l, h) {
-                    (Some(l), Some(h)) => out.push(Atom::InRange(name, l, h)),
+                    (Some(l), Some(h)) => {
+                        let low = if matches!(**lo, Expr::OpenLow)
+                            && vars.get(&name).is_some_and(|d| d.unsigned) { 0 } else { l };
+                        out.push(Atom::InRange(name, low, h));
+                    }
                     _ => out.push(Atom::Unsupported(expr.clone())),
                 }
             } else {

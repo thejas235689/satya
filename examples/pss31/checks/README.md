@@ -23,8 +23,8 @@ The sender sets tag 37. The two readers must receive that same tag from the same
 "$S" solve "$D/07_types/ex09_string.pss" --action test --seed 1
 ```
 
-- [Example 8](07_types/ex08_uart.pss) uses explicit UART mode encodings. With UNKNOWN excluded, the only legal values are 10, 20, 35 and 40. Version 0.88.0 reported 1 on seeds 9, 13 and 15 of 16, even with a satisfied inequality.
-- [Example 9](07_types/ex09_string.pss) adds an action to observe the data structure. A one bit selects FOO and a zero bit selects BAR. The text field was missing from the JSON. [The flat version](07_types/ex09_flat.pss) isolates the same relation without a structure.
+- [Example 8](07_types/ex08_uart.pss) uses explicit UART mode encodings. With UNKNOWN excluded, the only legal values are 10, 20, 35 and 40. Seeds 9, 13 and 15 previously produced an illegal 1. Each run now checks the selected value against the legal set.
+- [Example 9](07_types/ex09_string.pss) adds an action to observe the data structure. A one bit selects FOO and a zero bit selects BAR. The runner checks the bit and its matching JSON string together on every seed. [The flat version](07_types/ex09_flat.pss) isolates the same relation without a structure.
 - [Native DMA output](20_realization/target_c.pss) and [native call order](06_scheduling/target_order.pss) compile and execute generated C. The latter checks that ARMED precedes DRAINED. Review target code before running modified models.
 
 ## Run all models
@@ -33,20 +33,19 @@ Use a new or empty output directory for each run. Set `CC` to select a C compile
 
 ```sh
 python3 "$D/run.py" --satya "$S" --out target/pss31-strict
-python3 "$D/run.py" --satya "$S" --out target/pss31-comparison --regression
 ```
 
-The first command is strict. Exit 0 means all expectations held, 1 means a difference was observed and 2 means a setup or execution error. The second checks for differences from [the reviewed observations](known_gaps.json). CI uses the second mode and writes every discrepancy to the job summary. A successful comparison can include open issues. A new issue, changed list of failed seeds, changed diagnostic category, or disappearance of a recorded issue requires review. When a fix is verified, remove its resolved entry from the reviewed list. Preserve the expectation in [cases.json](cases.json).
+The runner exits 0 when every expectation holds, 1 for a discrepancy and 2 for a setup or execution error. CI uses this strict command and checks the total counts. A rejected model passes only when it produces the expected diagnostic. The job uploads the traces even on failure.
 
-### Reference run on Satya 0.88.0
+### Regression results
 
-At [51505c1](https://github.com/thejas235689/satya/tree/51505c1aec9eae5dc935975397b7b277d2a9f143), debug and release runs agreed over 381 solve invocations. All 130 models were checked. Three inputs stopped at the checker, including two expected rejections and an unexpected rejection of a binding list.
+The [original run](https://github.com/thejas235689/satya/actions/runs/51744370064) exposed 55 discrepancies. The updated engine uses the same 130 models and unchanged [expectations](cases.json). After the fixes, 13 invalid inputs stop at the checker. The other 117 models account for 371 solver invocations per build.
 
 | Result | Models | Interpretation |
 |---|---:|---|
-| MATCH | 73 | Specified observations held for every selected seed, including a blocked cyclic schedule. |
-| REJECTED | 2 | The invalid input produced the required diagnostic. |
-| GAP | 55 | One or more expectations differed. These remain open. |
+| MATCH | 117 | Specified observations held for every selected seed, including a blocked cyclic schedule. |
+| REJECTED | 13 | Invalid inputs produced the required diagnostics. |
+| GAP | 0 | Every tested observation agreed. |
 | ERROR | 0 | No crash, timeout or harness failure. |
 
 Examples cover buffers, streams, state, shared and locked channels, hierarchy, scheduling, the nine integer declarations from section 7.2.2, floating point, enums, strings, aggregates, expressions, templates, pools, constraints, inference, coverage, inheritance, packages, conditional code, realization and core library functions. The original 162 feature checks remain independent.
@@ -58,3 +57,9 @@ Examples cover buffers, streams, state, shared and locked channels, hierarchy, s
 - In a plan, spaces separate consecutive groups and `+` joins parallel peers. The comparator ignores listing order within a parallel group. A field path such as `1.rx.tag` refers to the second step in the expected plan. Unindexed fields belong to step zero. Flow checks compare port direction, pool, object identity and selected fields. Resource checks compare lock mode, capacity and conflicts inside each parallel group.
 - JSON verifies typed values and concrete actions. The trace adds unsatisfied or unevaluated constraints and coverage observations. A missing coverage report means insufficient evidence of sampling. It does not establish the internal counter value. Floating-point cases use exact binary values and compare the bit representation printed by Satya.
 - A plan or trace does not establish target timing, runtime synchronization, UVM simulation, or DUT behavior. This is a focused regression suite. It does not establish full language compliance.
+
+### Limits of the checks
+
+- Flow inference handles direct traversals with a unique compatible peer in the same component and pool. Ambiguous producer choices and cyclic dependencies are left unresolved. A parallel stream is evaluated in data-dependency order within its original group.
+- Random strings use a finite set of bound values and literals. Repeat formatting supports numeric expressions and bounded iterations. These checks do not cover every string directive or arbitrary symbolic string expression.
+- Component widths use numeric template arguments and defaults. Coverage records the sampled values and monitor matches observed by the scenario engine.

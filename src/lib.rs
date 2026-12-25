@@ -79,6 +79,11 @@ pub fn compile_files(paths: &[String]) -> PssResult<ir::Model> {
         monitors,
         functions,
         typedefs,
+    }).map_err(|mut e| {
+        if paths.len() == 1 {
+            e.message = format!("{}: {}", paths[0], e.message);
+        }
+        e
     })
 }
 

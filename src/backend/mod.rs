@@ -79,7 +79,8 @@ pub fn render_sv(expr: &Expr) -> String {
     match expr {
         Expr::Int(v) => v.to_string(),
         Expr::Bool(b) => b.to_string(),
-        Expr::Str(s) => format!("\"{}\"", s),
+        Expr::OpenLow => "$".into(),
+        Expr::Str(s) | Expr::Template(s) => format!("\"{}\"", s),
         Expr::Path(p) => p.segments.join("."),
         Expr::Unary(op, e) => format!("{}{}", op, render_sv(e)),
         Expr::Binary(op, a, b) => {

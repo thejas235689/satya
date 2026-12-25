@@ -40,10 +40,19 @@ jobs:
           path: satya-feature-proof.log
           if-no-files-found: warn
 
-      - name: Check PSS 3.1 examples against the reviewed gaps
+      - name: Require all 130 PSS 3.1 models to meet their expectations
         run: |
           python3 examples/pss31/checks/run.py --satya target/release/satya \
-            --out target/pss31-evidence --regression
+            --out target/pss31-evidence
+          python3 - <<'PY'
+          import json
+          from collections import Counter
+          from pathlib import Path
+          rows = json.loads(Path('target/pss31-evidence/results.json').read_text())
+          states = Counter(r['status'] for r in rows)
+          if states != {'MATCH': 117, 'REJECTED': 13}:
+              raise SystemExit(f'Unexpected PSS 3.1 results: {states}')
+          PY
 
       - name: Save PSS 3.1 traces and comparisons
         if: always()
