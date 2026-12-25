@@ -1,0 +1,19 @@
+// PSS 3.1, section 14.1. A terminal reader needs both the converter and the source.
+buffer raw_b { rand int tag; }
+buffer done_b { rand int id; }
+
+component pss_top {
+    pool raw_b packets;
+    bind packets *;
+    pool done_b replies;
+    bind replies *;
+    action fetch { output raw_b tx; constraint tx.tag == 31; }
+    action process_a { input raw_b rx; output done_b done; constraint done.id == rx.tag; }
+    action retire { input done_b result; }
+
+    action test {
+        activity {
+            do retire;
+        }
+    }
+}

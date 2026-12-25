@@ -1,0 +1,9 @@
+// PSS 3.1, section 8.5.8. Classify a burst using a ternary expression.
+component pss_top {
+    action test {
+        int beats; int bytes;
+        exec pre_solve {
+            beats = 8; bytes = (beats > 4) ? 64 : 32;
+        }
+    }
+}

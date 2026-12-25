@@ -1,0 +1,13 @@
+// PSS 3.1, section 16.3.2. Check ordered monitor matches against a two-step activity.
+component pss_top {
+    action write {}
+    action read {}
+    monitor wr { activity { do write; do read; } }
+    check_wr: cover wr;
+
+    action test {
+        activity {
+            do read; do write;
+        }
+    }
+}

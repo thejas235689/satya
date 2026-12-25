@@ -1,0 +1,18 @@
+// PSS 3.1, section 12.5. Observe the automatic initial state before the first transition.
+state rail_s { rand bit[3] level; constraint initial -> level == 0; }
+
+component pss_top {
+    pool rail_s states;
+    bind states *;
+    action observe {
+        input rail_s rail;
+        bool at_start;
+        exec post_solve { at_start = rail.initial; }
+    }
+
+    action test {
+        activity {
+            do observe;
+        }
+    }
+}

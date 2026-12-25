@@ -1,0 +1,9 @@
+// PSS 3.1, section 7.7. A default handle compares equal to zero.
+component pss_top {
+    action test {
+        chandle ptr; bool empty;
+        exec post_solve {
+            empty = (ptr == 0);
+        }
+    }
+}

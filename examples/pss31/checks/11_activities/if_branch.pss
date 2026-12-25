@@ -1,0 +1,14 @@
+// PSS 3.1, section 11.4.5. Only the selected branch should be traversed.
+component pss_top {
+    action setup {}
+    action transfer {}
+    action inspect {}
+    action finish {}
+
+    action test {
+        activity {
+            if (true) { do transfer; } else { do inspect; }
+            do finish;
+        }
+    }
+}

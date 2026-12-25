@@ -1,0 +1,10 @@
+// PSS 3.1, section 19.3. A visible type makes compile has true.
+struct desc_s { int tag; }
+
+component pss_top {
+    compile if (compile has (desc_s)) {
+        action test { int seen; exec pre_solve { seen = 1; } }
+    } else {
+        action test { int seen; exec pre_solve { seen = 0; } }
+    }
+}

@@ -1,0 +1,11 @@
+// PSS 3.1, section 21.1.2. Render a lane number and hexadecimal address.
+import std_pkg::*;
+
+component pss_top {
+    action test {
+        string msg;
+        exec pre_solve {
+            msg = format("lane=%d addr=%x", 3, 4660);
+        }
+    }
+}

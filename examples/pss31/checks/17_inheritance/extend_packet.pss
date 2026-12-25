@@ -1,0 +1,12 @@
+// PSS 3.1, section 17.2. Read the field added in an extension.
+struct packet_s { int length; }
+extend struct packet_s { int channel; }
+
+component pss_top {
+    action test {
+        packet_s pkt; int result;
+        exec pre_solve {
+            pkt.length = 5; pkt.channel = 2; result = pkt.length + pkt.channel;
+        }
+    }
+}

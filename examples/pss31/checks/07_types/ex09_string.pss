@@ -1,0 +1,21 @@
+// PSS 3.1, section 7.6.4. Example 9. Observe both fields of a constrained struct in an action.
+struct selection_s {
+    rand bit a;
+    rand string s;
+    constraint {
+        if (a == 1) { s == "FOO"; }
+        else { s == "BAR"; }
+    }
+}
+
+component pss_top {
+    action test {
+        rand selection_s item;
+        int observed_bit;
+        string observed_text;
+        exec post_solve {
+            observed_bit = item.a;
+            observed_text = item.s;
+        }
+    }
+}

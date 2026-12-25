@@ -1,0 +1,10 @@
+// PSS 3.1, section 20.1. Pre-solve input and post-solve result are both visible.
+component pss_top {
+    action test {
+        int words; int bytes;
+        exec pre_solve {
+            words = 11;
+        }
+        exec post_solve { bytes = words * 4; }
+    }
+}

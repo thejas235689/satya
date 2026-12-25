@@ -1,0 +1,17 @@
+// PSS 3.1, section 10.4. The explicit width must allow a twelve-bit value.
+component link_c<int W = 8> {
+    action issue {
+        rand bit[W] word;
+        constraint word == 0xABC;
+    }
+}
+
+component pss_top {
+    link_c<12> wide;
+
+    action test {
+        activity {
+            do link_c::issue;
+        }
+    }
+}

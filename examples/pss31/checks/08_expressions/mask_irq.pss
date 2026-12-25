@@ -1,0 +1,9 @@
+// PSS 3.1, section 8.5.5. Extract active interrupts with a bit mask.
+component pss_top {
+    action test {
+        bit[8] active;
+        exec pre_solve {
+            active = (0xAD & 0x0F) ^ 0x05;
+        }
+    }
+}

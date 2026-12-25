@@ -1,0 +1,10 @@
+// PSS 3.1, section 7.3. Compare exact binary32 and binary64 bit patterns for 1.5.
+component pss_top {
+    action test {
+        float32 lo; float64 hi;
+        exec pre_solve {
+            lo = 1.5;
+            hi = 1.5;
+        }
+    }
+}

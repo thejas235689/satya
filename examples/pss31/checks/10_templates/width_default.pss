@@ -1,0 +1,17 @@
+// PSS 3.1, section 10.3. The default width supports a byte.
+component link_c<int W = 8> {
+    action issue {
+        rand bit[W] word;
+        constraint word == 0xFE;
+    }
+}
+
+component pss_top {
+    link_c<> lane;
+
+    action test {
+        activity {
+            do link_c::issue;
+        }
+    }
+}

@@ -1,0 +1,14 @@
+// PSS 3.1, section 6.2.3. A shared predecessor releases three actions together.
+component pss_top {
+    action setup {}
+    action transfer {}
+    action inspect {}
+    action finish {}
+
+    action test {
+        activity {
+            do setup;
+            parallel { do transfer; do inspect; do finish; }
+        }
+    }
+}

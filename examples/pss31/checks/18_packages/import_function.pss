@@ -1,0 +1,12 @@
+// PSS 3.1, section 18.1. Resolve a package function from a wildcard import.
+package bus_pkg { function int bytes_for(int n) { return n * 4; } }
+import bus_pkg::*;
+
+component pss_top {
+    action test {
+        int result;
+        exec pre_solve {
+            result = bytes_for(7);
+        }
+    }
+}

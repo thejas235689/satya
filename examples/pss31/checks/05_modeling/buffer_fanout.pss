@@ -1,0 +1,17 @@
+// PSS 3.1, section 5.1.1. Two parallel readers see the same completed packet.
+buffer packet_b { rand bit[8] tag; }
+
+component pss_top {
+    pool packet_b packets;
+    bind packets *;
+    action send { output packet_b tx; constraint tx.tag == 37; }
+    action receive { input packet_b rx; int seen; exec post_solve { seen = rx.tag; } }
+    action audit { input packet_b tap; }
+
+    action test {
+        activity {
+            do send;
+            parallel { do receive; do audit; }
+        }
+    }
+}

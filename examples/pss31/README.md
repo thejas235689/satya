@@ -1,5 +1,7 @@
 # PSS 3.1 target-runtime examples
 
+For the 130 standalone examples and their CLI checks, see the [PSS 3.1 exercise suite](checks/README.md).
+
 Two models from the PSS 3.1 public-review write-up on the **target runtime**:
 `sync_pkg` channels (21.9) and `export function` (20.4.2).
 

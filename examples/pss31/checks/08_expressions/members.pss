@@ -1,0 +1,6 @@
+// PSS 3.1, section 8.5.9. A burst length must come from the stated set.
+component pss_top {
+    action test {
+        rand int beats; constraint beats in [1,2,4,8];
+    }
+}

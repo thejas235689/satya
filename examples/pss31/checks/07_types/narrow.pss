@@ -1,0 +1,9 @@
+// PSS 3.1, section 7.12. Narrowing to eight bits discards the high byte.
+component pss_top {
+    action test {
+        int low;
+        exec pre_solve {
+            low = (bit[8])0x1234;
+        }
+    }
+}

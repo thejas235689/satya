@@ -1,0 +1,14 @@
+// PSS 3.1, section 6.3.3. Successive parallel blocks have separate groups.
+component pss_top {
+    action setup {}
+    action transfer {}
+    action inspect {}
+    action finish {}
+
+    action test {
+        activity {
+            parallel { do setup; do inspect; }
+            parallel { do transfer; do finish; }
+        }
+    }
+}

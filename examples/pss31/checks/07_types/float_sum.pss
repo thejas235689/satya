@@ -1,0 +1,9 @@
+// PSS 3.1, section 7.3. Choose exactly representable operands and result.
+component pss_top {
+    action test {
+        float64 a; float64 b; float64 total;
+        exec pre_solve {
+            a = 1.5; b = 0.75; total = a + b;
+        }
+    }
+}

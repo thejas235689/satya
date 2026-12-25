@@ -1,0 +1,8 @@
+// PSS 3.1, section 7.5.2. Check sparse legal values in a restricted enumeration.
+enum config_modes_e { UNKNOWN, MODE_A = 10, MODE_B = 20, MODE_C = 35, MODE_D = 40 };
+
+component pss_top {
+    action test {
+        rand config_modes_e in [..MODE_B] mode;
+    }
+}

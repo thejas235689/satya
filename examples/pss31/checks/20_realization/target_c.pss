@@ -1,0 +1,9 @@
+// PSS 3.1, section 20.5. Check the emitted and executed C output for a solved DMA length.
+component pss_top {
+    action test {
+        rand int size_bytes; constraint size_bytes == 128;
+        exec body C = """
+            printf("DMA=%d bytes\n", {{size_bytes}});
+        """;
+    }
+}

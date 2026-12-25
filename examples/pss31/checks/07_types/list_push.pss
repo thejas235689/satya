@@ -1,0 +1,12 @@
+// PSS 3.1, section 7.9.3. Append a word to a list and read it back.
+component pss_top {
+    action test {
+        list<int> words; int count; int last;
+        exec pre_solve {
+            words = {4, 8};
+            words.push_back(12);
+            count = words.size();
+            last = words[2];
+        }
+    }
+}

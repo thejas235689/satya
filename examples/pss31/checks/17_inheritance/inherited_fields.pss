@@ -1,0 +1,13 @@
+// PSS 3.1, section 17.1. Read inherited and derived descriptor members.
+struct base_s { int base_addr; }
+struct dma_s : base_s { int length; }
+
+component pss_top {
+    action test {
+        dma_s item; int result;
+        exec pre_solve {
+            item.base_addr = 32; item.length = 16;
+            result = item.base_addr + item.length;
+        }
+    }
+}

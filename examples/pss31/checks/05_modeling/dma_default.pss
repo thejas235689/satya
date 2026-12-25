@@ -1,0 +1,15 @@
+// PSS 3.1, section 5.2.2. Sequential copies reuse the default channel.
+resource channel_r {}
+
+component pss_top {
+    pool channel_r dma;
+    bind dma *;
+    action copy_a { lock channel_r port; }
+    action copy_b { lock channel_r port; }
+
+    action test {
+        activity {
+            do copy_a; do copy_b;
+        }
+    }
+}

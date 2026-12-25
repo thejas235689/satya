@@ -1,0 +1,15 @@
+// PSS 3.1, section 12.3. Follow an explicit pair of port bindings.
+buffer packet_b { rand bit[8] tag; }
+
+component pss_top {
+    pool packet_b packets;
+    bind packets {send.tx, receive.rx};
+    action send { output packet_b tx; constraint tx.tag == 37; }
+    action receive { input packet_b rx; int seen; exec post_solve { seen = rx.tag; } }
+
+    action test {
+        activity {
+            do send; do receive;
+        }
+    }
+}

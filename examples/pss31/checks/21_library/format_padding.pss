@@ -1,0 +1,11 @@
+// PSS 3.1, section 21.1.1. Preserve the requested zero padding in hexadecimal.
+import std_pkg::*;
+
+component pss_top {
+    action test {
+        string msg;
+        exec pre_solve {
+            msg = format("%04x", 42);
+        }
+    }
+}

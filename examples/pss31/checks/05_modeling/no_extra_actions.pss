@@ -1,0 +1,15 @@
+// PSS 3.1, section 5.3.2. Do not infer unused jobs just because they can claim a channel.
+resource channel_r {}
+
+component pss_top {
+    pool [1] channel_r dma;
+    bind dma *;
+    action copy_a { lock channel_r port; }
+    action copy_b { lock channel_r port; }
+
+    action test {
+        activity {
+            do copy_b;
+        }
+    }
+}

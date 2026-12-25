@@ -1,0 +1,9 @@
+// PSS 3.1, section 8.5.7. Convert a byte address to a line number.
+component pss_top {
+    action test {
+        int line;
+        exec pre_solve {
+            line = 0x1280 >> 6;
+        }
+    }
+}

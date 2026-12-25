@@ -1,0 +1,13 @@
+// PSS 3.1, section 15.3. One transfer hits only the low bin.
+component pss_top {
+    action test {
+        rand int beats;
+        constraint beats == 2;
+        covergroup {
+            coverpoint beats {
+                bins low = [1..4];
+                bins high = [5..8];
+            }
+        } lengths;
+    }
+}
