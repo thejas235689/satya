@@ -179,7 +179,7 @@ fn emit_exec_sv(s: &mut String, st: &crate::ast::ExecStmt, indent: &str) {
         ExecStmt::RefDecl { name, .. } => {
             s.push_str(&format!("{}/* ref {}: target lowering is not supported */\n", indent, name));
         }
-        ExecStmt::Decl { name, init } => {
+        ExecStmt::Decl { name, init, .. } => {
             match init {
                 Some(e) => s.push_str(&format!("{}int {} = {};\n", indent, name, render_sv(e))),
                 None => s.push_str(&format!("{}int {} = 0;\n", indent, name)),

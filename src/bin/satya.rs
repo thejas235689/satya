@@ -27,7 +27,8 @@ REALIZATIONS (one model, many targets):
 COMMANDS:
     parse <model>            Parse a model and print a summary
     check <model>            Parse a model and report diagnostics
-    solve <model>            Solve the scenario and print an execution trace
+    solve <model>            Solve the scenario and print a solver trace
+    run <model>              Execute supported portable exec bodies and print a trace
     gen <model>              Generate output with a backend
     backends                 List available backends
     demo                     Run the built-in demo model end-to-end
@@ -134,6 +135,34 @@ fn run(args: &[String]) -> PssResult<()> {
             let model = load_models(&files)?;
             println!("OK: {} parsed and lowered successfully", files.join(", "));
             print_summary(&model);
+            Ok(())
+        }
+        "run" => {
+            let mut files = Vec::new();
+            let mut action = None;
+            let mut out = None;
+            let mut seed = 1;
+            let mut args = rest.iter();
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--action" => action = Some(args.next().ok_or_else(|| satya::PssError::plain("runtime error: --action needs a name"))?.as_str()),
+                    "-o" | "--out" => out = Some(args.next().ok_or_else(|| satya::PssError::plain("runtime error: --out needs a path"))?.as_str()),
+                    "--seed" => {
+                        seed = args.next().and_then(|s| s.parse::<u64>().ok())
+                            .ok_or_else(|| satya::PssError::plain("runtime error: --seed needs an unsigned integer"))?;
+                    }
+                    flag if flag.starts_with('-') => return Err(satya::PssError::plain(format!("runtime unsupported: run option {flag}"))),
+                    _ => files.push(arg.clone()),
+                }
+            }
+            let model = load_models(&files)?;
+            let action = pick_action(&model, action)?;
+            let (scenario, failure) = engine::run_native_scenario(&model, &action, seed);
+            let trace = backend::get("trace").unwrap().emit(&model, &scenario, &BackendOptions::default())?;
+            write_out(out, &trace)?;
+            if let Some(message) = failure {
+                return Err(satya::PssError::plain(message));
+            }
             Ok(())
         }
         "solve" => {

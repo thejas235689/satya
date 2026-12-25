@@ -1909,7 +1909,12 @@ impl Parser {
             (text, Vec::new(), lang)
         } else {
             self.eat_punct(";");
-            (String::new(), Vec::new(), None)
+            let stmts = if matches!(kind.as_str(), "body" | "pre_body" | "post_body") {
+                vec![ExecStmt::Raw("missing portable exec block".into())]
+            } else {
+                Vec::new()
+            };
+            (String::new(), stmts, None)
         };
         // PSS 21.8 (Syntax 118): "The function fatal() shall terminate the
         // solving or execution flow at the nearest possible point." For target
@@ -1930,19 +1935,15 @@ impl Parser {
         if self.at_punct("{") {
             return self.parse_exec_block();
         }
-        if self.at_eof() || self.at_punct("}") || self.at_punct(";") {
+        if self.at_punct(";") {
             return Vec::new();
         }
-        let before = self.pos;
+        if self.at_eof() || self.at_punct("}") {
+            return vec![ExecStmt::Raw("missing procedural statement body".into())];
+        }
         match self.try_parse_exec_stmt() {
             Some(st) => vec![st],
-            None => {
-                if self.pos == before {
-                    Vec::new()
-                } else {
-                    Vec::new()
-                }
-            }
+            None => vec![ExecStmt::Raw("unparsed procedural statement body".into())],
         }
     }
 
@@ -1962,7 +1963,7 @@ impl Parser {
                 }
                 stmts
             }
-            Err(_) => Vec::new(),
+            Err(_) => vec![ExecStmt::Raw("unparsed procedural block".into())],
         }
     }
 
@@ -2170,7 +2171,7 @@ impl Parser {
         // right answer for a constant condition, by accident, and a runtime
         // evaluation of a condition that must be compile-time.
         if self.at_ident("compile") && self.peek_at(1).is_ident("if") {
-            let value = self.eat_compile_if_head().ok().flatten().unwrap_or(true);
+            let value = self.eat_compile_if_head().ok().flatten();
             let then_stmts = self.parse_exec_body();
             let mut else_stmts = Vec::new();
             if self.eat_ident("else") {
@@ -2183,7 +2184,10 @@ impl Parser {
                     else_stmts = self.parse_exec_body();
                 }
             }
-            let chosen = if value { then_stmts } else { else_stmts };
+            let mut chosen = if value.unwrap_or(true) { then_stmts } else { else_stmts };
+            if value.is_none() {
+                chosen.insert(0, ExecStmt::Raw("unevaluated procedural compile-if".into()));
+            }
             // The engine has no block node, so a statement group is carried as
             // an `if (1)` — it runs its body once, exactly as a block does.
             return Some(ExecStmt::If(Expr::Int(1), chosen, Vec::new()));
@@ -2217,7 +2221,7 @@ impl Parser {
         // so `int t = 7;` overwrote the component field `t`.
         {
             const TYPES: &[&str] = &[
-                "int", "uint", "longint", "ulongint", "bool", "string",
+                "int", "uint", "longint", "ulongint", "bit", "bool", "string",
                 "float32", "float64", "chandle",
             ];
             let is_type = match self.peek().kind.clone() {
@@ -2228,17 +2232,12 @@ impl Parser {
                 || self.peek_at(1).is_punct("[");
             if is_type && next_is_name {
                 let save = self.pos;
-                self.bump();
-                // Optional width: `bit[8] x;`
-                if self.at_punct("[") {
-                    self.bump();
-                    let _ = self.parse_expr(0);
-                    self.eat_punct("]");
-                }
+                let mut scalar_type = Some(self.parse_type_ref().ok()?);
                 if let TokKind::Ident(name) = self.peek().kind.clone() {
                     self.bump();
                     // Array dimensions follow the name: `int m[2][2] = …`.
                     while self.at_punct("[") {
+                        scalar_type = None;
                         self.bump();
                         let _ = self.parse_expr(0);
                         self.eat_punct("]");
@@ -2260,12 +2259,13 @@ impl Parser {
                     // Further declarators after a comma (`int e = 1, f = e + 1, g;`)
                     // are legal; the first one carries the declaration.
                     if self.at_punct(",") {
+                        scalar_type = None;
                         self.skip_to_semicolon();
                         self.eat_punct(";");
                     } else {
                         self.exec_semi();
                     }
-                    return Some(ExecStmt::Decl { name, init });
+                    return Some(ExecStmt::Decl { name, init, scalar_type });
                 }
                 self.pos = save;
             }
@@ -4815,6 +4815,9 @@ fn parse_exec_stmts(toks: &[Token]) -> (Vec<ExecStmt>, Option<PssError>) {
                 }
             }
         }
+    }
+    if !p.at_eof() {
+        out.push(ExecStmt::Raw("truncated procedural block".into()));
     }
     let err = p.exec_err.take();
     (out, err)

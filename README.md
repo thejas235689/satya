@@ -395,14 +395,12 @@ replace any commercial tool — see [`NOTICE.md`](NOTICE.md). Known limits:
   package-qualified (`fn_p::sum10(4,2)` is 42), but a bodyless prototype
   declared before the definition wins and both call forms silently return 0
   (row 84).
-* **`exec body` is never executed.** `pre_solve`, `post_solve`, `pre_body`,
-  `init_up` and `init_down` run; an `exec body { … }` block is only translated
-  into the C and UVM realizations, so a model whose meaning lives there is
-  modelled but never run. In the `exec` blocks that do run, `+=`, indexed
-  assignment and single-statement `repeat`/`if` bodies now take effect (rows 91,
-  94, 97). Foreign calls (`make_handle_from_claim`, `add_region`, …) are emitted
-  as comments in C and passed through in SystemVerilog — Satya does not
-  implement the foreign functions.
+* **Native `exec body` execution is opt-in and partial.** Use
+  `satya run model.pss --action pss_top::A --seed 1` to execute supported
+  procedural bodies. Ordinary solve and generation do not execute them.
+  See the [external runtime gate](docs/CORPUS.md#native-runtime-gate).
+  Foreign functions still require an external binding; C and SystemVerilog
+  target bodies are not executed by the native interpreter.
 * **The native C realization truncates wide values.** Every action field is
   declared `int32_t` (chandles `uint64_t`), so a `float64` field's 64-bit image
   is assigned into an `int32_t` and the generated file warns that the value

@@ -210,6 +210,7 @@ enum ExecBinding {
 
 struct Engine<'a> {
     model: &'a Model,
+    native: Option<crate::native_exec::Runtime>,
     seed: u64,
     steps: Vec<Step>,
     warnings: Vec<String>,
@@ -496,9 +497,21 @@ fn ordered_direct_schedule(
 
 /// Run a scenario rooted at `root_action`.
 pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
+    run_scenario_impl(model, root_action, seed, false).0
+}
+
+/// Opt-in realization of the bounded language-neutral procedural subset.
+pub fn run_native_scenario(model: &Model, root_action: &str, seed: u64) -> (Scenario, Option<String>) {
+    run_scenario_impl(model, root_action, seed, true)
+}
+
+fn run_scenario_impl(model: &Model, root_action: &str, seed: u64, native: bool)
+    -> (Scenario, Option<String>)
+{
     let top = model.top.clone();
     let mut eng = Engine {
         model,
+        native: native.then(crate::native_exec::Runtime::new),
         seed,
         steps: Vec::new(),
         warnings: Vec::new(),
@@ -618,7 +631,20 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
             }
         })
         .collect();
-    Scenario {
+    let failure = eng.native.take().and_then(|rt| {
+        rt.failure.or_else(|| {
+            if let Some(warning) = eng.warnings.first() {
+                Some(format!("runtime solve_fail: {warning}"))
+            } else if eng.steps.iter().any(|step| step.unresolved) {
+                Some("runtime solve_fail: scenario has an unresolved step".into())
+            } else if rt.bodies == 0 {
+                Some("runtime unsupported: no portable exec body was realized".into())
+            } else {
+                None
+            }
+        })
+    });
+    (Scenario {
         messages: eng.messages,
         coverage,
         monitor_hits: eng.monitor_hits.into_iter().collect(),
@@ -629,7 +655,7 @@ pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
         warnings: eng.warnings,
         pools,
         addr_regions,
-    }
+    }, failure)
 }
 
 impl<'a> Engine<'a> {
@@ -647,6 +673,13 @@ impl<'a> Engine<'a> {
             return;
         }
         let has_activity = action.activity.is_some();
+        if let Some(rt) = &mut self.native {
+            if rt.failure.is_some() { return; }
+            if has_activity && !action.execs.is_empty() {
+                rt.failure = Some(format!("runtime unsupported: exec blocks on compound action {}", action.name));
+                return;
+            }
+        }
         if !has_activity {
             self.record_step(action, component.clone(), depth, mode, group, &[], &BTreeMap::new());
             return;
@@ -685,6 +718,12 @@ impl<'a> Engine<'a> {
             } else {
                 solver::solve(self.model, action, seed)
             };
+            if let Some(rt) = &mut self.native {
+                if report.satisfied != report.total || !report.unsupported.is_empty() || !report.unevaluated.is_empty() {
+                    rt.failure = Some(format!("runtime solve_fail: compound action {} has unsatisfied or unevaluated constraints", action.name));
+                    return;
+                }
+            }
             let ctx = report.assignment.values;
             let handles = self.handles_of(action, &component);
             let handle_arrays = self.handle_arrays_of(action, &component);
@@ -1115,6 +1154,7 @@ impl<'a> Engine<'a> {
         group: u32,
         ctx: &BTreeMap<String, i64>,
     ) {
+        if self.native.as_ref().is_some_and(|rt| rt.failure.is_some()) { return; }
         match stmt {
             ActivityStmt::Do(path) => {
                 self.dispatch(path, component, depth, mode, group, ctx);
@@ -1765,6 +1805,13 @@ impl<'a> Engine<'a> {
             ),
             None => return,
         };
+        if let Some(rt) = &mut self.native {
+            if rt.failure.is_some() { return; }
+            if !downs.is_empty() || !ups.is_empty() {
+                rt.failure = Some(format!("runtime unsupported: initialization execs on component {comp_name}"));
+                return;
+            }
+        }
         // init_down: this component first, then its children.
         for e in &downs {
             let mut g = std::mem::take(&mut self.globals);
@@ -2423,7 +2470,7 @@ impl<'a> Engine<'a> {
                 }
                 Flow::Normal
             }
-            ExecStmt::Decl { name, init } => {
+            ExecStmt::Decl { name, init, .. } => {
                 if let Some(scope) = self.exec_bindings.last_mut() {
                     scope.insert(name.clone(), ExecBinding::Scalar);
                 }
@@ -3898,6 +3945,19 @@ impl<'a> Engine<'a> {
         extra: &[Expr],
         bindings: &BTreeMap<String, i64>,
     ) {
+        if let Some(rt) = &mut self.native {
+            if rt.failure.is_some() { return; }
+            if mode != StepMode::Sequential {
+                rt.failure = Some(format!("runtime unsupported: non-sequential realization of {}", action.name));
+                return;
+            }
+            if let Some(block) = action.execs.iter().find(|e| !matches!(e.kind.as_str(), "pre_body" | "body" | "post_body")) {
+                rt.failure = Some(format!("runtime unsupported: exec {} in action {}", block.kind, action.name));
+                return;
+            }
+            // A realized action owns its string fields, not the next action.
+            self.strings.clear();
+        }
         let foreign_calls_before = self.unavailable_foreign_calls;
 
         // Remember the action so an `exec` `randomize` can re-solve it, and the
@@ -3944,6 +4004,16 @@ impl<'a> Engine<'a> {
             extra,
             &pre,
         );
+
+        if let Some(rt) = &mut self.native {
+            if report.satisfied != report.total || !report.unsupported.is_empty()
+                || !report.unevaluated.is_empty() || !missing_input_prefixes.is_empty()
+            {
+                rt.failure = Some(format!("runtime solve_fail: action {} has unsatisfied constraints or unresolved inputs", action.name));
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        }
 
         // `exec post_solve` runs after the solver and sets non-random fields
         // from the solved values.
@@ -4020,8 +4090,21 @@ impl<'a> Engine<'a> {
         // `exec pre_body` is a solve-platform block evaluated after post_solve
         // and before the body is realized (PSS 22.1). The body itself is target
         // code, emitted by the backends rather than run here.
-        for e in action.execs.iter().filter(|e| e.kind == "pre_body") {
-            self.exec_stmts(&e.stmts, &mut solved);
+        if let Some(rt) = &mut self.native {
+            if let Some(warning) = self.warnings.first() {
+                rt.failure = Some(format!("runtime solve_fail: {warning}"));
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+            if let Err(error) = rt.execute(self.model, action, &mut solved, &mut self.strings, &mut self.messages) {
+                rt.failure = Some(error);
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        } else {
+            for e in action.execs.iter().filter(|e| e.kind == "pre_body") {
+                self.exec_stmts(&e.stmts, &mut solved);
+            }
         }
 
         if self.unavailable_foreign_calls != foreign_calls_before {
