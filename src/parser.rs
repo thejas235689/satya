@@ -2569,11 +2569,23 @@ impl Parser {
         if self.at_ident("pool") {
             return Ok(CompItem::Pool(self.parse_pool()?));
         }
-        if self.peek().ident().is_some() && self.peek_at(1).is_punct(":") && self.peek_at(2).is_ident("cover") {
+        // A component may cover a named monitor or declare its pattern
+        // inline. Keep the label as the inline instance's coverage key.
+        let label = if self.peek().ident().is_some() && self.peek_at(1).is_punct(":")
+            && self.peek_at(2).is_ident("cover") {
+            let label = self.expect_ident()?;
             self.bump();
+            Some(label)
+        } else { None };
+        if self.at_ident("cover") && (label.is_some() || self.peek_at(1).is_punct("{")
+            || self.peek_at(2).is_punct(";") || self.peek_at(2).is_punct("::")) {
             self.bump();
-        }
-        if self.eat_ident("cover") {
+            if self.at_punct("{") {
+                let name = label.unwrap_or_else(|| format!("__cover_{}", self.monitors.len()));
+                let pattern = self.parse_monitor_body(name.clone())?;
+                self.monitors.push(pattern);
+                return Ok(CompItem::Cover(name));
+            }
             let monitor = self.parse_scoped_path()?.segments.join("::");
             self.expect_punct(";")?;
             return Ok(CompItem::Cover(monitor));
@@ -4112,6 +4124,10 @@ impl Parser {
             self.bump();
             let _ = self.parse_type_ref();
         }
+        self.parse_monitor_body(name)
+    }
+
+    fn parse_monitor_body(&mut self, name: String) -> PssResult<Monitor> {
         self.expect_punct("{")?;
         let mut pattern = MonStmt::Empty;
         let mut covergroups = Vec::new();
@@ -4149,6 +4165,9 @@ impl Parser {
                     }
                     self.expect_punct("}")?;
                     self.eat_punct(";");
+                } else {
+                    constraints.push(self.parse_expr(0)?);
+                    self.expect_punct(";")?;
                 }
                 continue;
             }
@@ -4347,6 +4366,15 @@ impl Parser {
         }
         // `<type> <handle>;` declares a handle; `<handle>;` traverses it.
         let first = self.expect_ident()?;
+        if self.eat_ident("with") {
+            let cond = if self.at_punct("{") { self.parse_constraint_set()? } else { self.parse_expr(0)? };
+            self.eat_punct(";");
+            return Ok(MonStmt::Traverse {
+                action: handles.get(&first).cloned().unwrap_or_else(|| first.clone()),
+                handle: Some(first),
+                cond: Some(cond),
+            });
+        }
         if matches!(self.peek().kind, TokKind::Ident(_)) {
             let handle = self.expect_ident()?;
             self.eat_punct(";");

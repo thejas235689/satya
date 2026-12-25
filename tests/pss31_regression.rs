@@ -164,3 +164,23 @@ fn port_lists_override_a_wildcard_on_another_pool() {
     assert_eq!(s.steps[2].flow[0].pool.as_deref(), Some("channel"));
     assert_eq!(number(&s.steps[2], "rx.tag"), 93);
 }
+
+#[test]
+fn inline_and_named_monitors_observe_the_same_trace() {
+    let m = compile_pss(r#"
+        component pss_top {
+            action write {}
+            action read { rand int core; constraint core == 4; }
+            monitor ordered { activity { do write; do read; } }
+            c1: cover ordered;
+            c2: cover { read r; activity { do write; r with core == 4; } }
+            c3: cover { read r; activity { do write; r; } constraint r.core == 4; }
+            action test { activity { do write; do read; } }
+        }
+    "#).unwrap();
+    let s = run_scenario(&m, "test", 1);
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    for name in ["ordered", "c2", "c3"] {
+        assert!(s.monitor_hits.contains(&(name.to_string(), 1)), "{:?}", s.monitor_hits);
+    }
+}
