@@ -1,0 +1,26 @@
+// PSS v3.0 LRM — Example 139: Value-yielding generic constraint (page 219)
+  action send_pkt {
+    rand bit[16] pkt_sz;
+    constraint pkt_sz_c {pkt_sz > 0;}
+    constraint interesting_sz_c {small_pkt_c() || jumbo_pkt_c();}
+    constraint small_pkt_c() {pkt_sz <= 100;}
+    constraint jumbo_pkt_c() {pkt_sz > 1500;}
+  }
+  action scenario {
+    activity {
+      // Send a packet with size in [1..100, 1501..65535]
+      do send_pkt;
+      // Send a small packet with a directly-specified in-line constraint
+      do send_pkt with {pkt_sz <= 100;};
+      // Send a small packet by referencing a generic constraint
+      do send_pkg with {small_pkt_c();};
+    }
+  }
+constraint numeric max(numeric a, numeric b)
+(a < b)?b:a;
+struct S {
+rand bit[8] j, k, l;
+// Equivalent to:
+// j == (k < l) ? l : k;
+constraint j == max(k,l);
+}

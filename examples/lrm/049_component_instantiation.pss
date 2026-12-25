@@ -1,0 +1,12 @@
+// PSS v3.0 LRM — Example 49: Component instantiation (page 129)
+component vid_pipe_c { ... };
+component codec_c {
+   vid_pipe_c pipeA, pipeB;
+   action decode { ... };
+};
+component multimedia_ss_c {
+   codec_c codecs[34][2];
+};
+component pss_top {
+   multimedia_ss_c multimedia_ss[2];
+};

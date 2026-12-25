@@ -1,0 +1,51 @@
+// PSS v3.0 LRM — Example 26: Use of reference field and null value (page 96)
+import std_pkg::*;
+component my_comp {
+   ref my_comp close_sibling;
+   int data, close_sibling_data;
+   list<ref my_comp> all_siblings;
+   list<int> all_siblings_data;
+   exec init_down {
+      if (close_sibling != null) {
+         close_sibling_data = close_sibling.data;
+      }
+      foreach (sibling: all_siblings) {
+         all_siblings_data.push_back(sibling.data);
+      }
+   }
+action do_it {
+ref my_comp some_sibling_comp;
+      exec post_solve {
+         int idx;
+         randomize idx with {
+            idx in [0..comp.all_siblings.size()-1];
+         }
+         some_sibling_comp = comp.all_siblings[idx];
+      }
+exec body {
+message(LOW, "my component's data is %d", comp.data);
+message(HIGH, "my component's randomly chosen sibling data is %d",
+some_sibling_comp.data);
+      }
+   }
+}
+component pss_top {
+   my_comp c1, c2, c3;
+   exec init_down {
+      c1.data = 10;
+      c2.data = 20;
+      c3.data = 30;
+      c2.close_sibling = c1;
+      c3.close_sibling = c2;
+      c1.all_siblings = {c2,c3};
+      c2.all_siblings = {c1,c3};
+      c3.all_siblings = {c1,c2};
+   }
+}
+
+7.11 User-defined data types
+The typedef statement declares a user-defined type name in terms of an existing data type, as shown in
+Syntax 17.
+7.11.1 Syntax
+Syntax 17—User-defined type declaration
+7.11.2 Example

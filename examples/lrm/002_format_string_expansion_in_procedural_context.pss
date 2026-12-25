@@ -1,0 +1,16 @@
+// PSS v3.0 LRM — Example 2: Format-string expansion in procedural context (page 51)
+static const int C1 = 2;
+static const string C2 = """C1={{C1}}""";
+static const string C3 = """C1={{C4}}"""; // illegal reference, since
+// C4 has not yet been
+// declared
+function void f1(string val);
+function void f2() {
+  int a = 5;
+string v = """{% repeat (a) %}{{a}}{%%}"""; // v = "55555"
+  a = 6;
+  f1("""a={{a}}"""); // "a=6" is passed to f1
+}
+
+commented and replaced with a static one. The mustache expression appearing in it is part of the comment
+text and is not expanded.

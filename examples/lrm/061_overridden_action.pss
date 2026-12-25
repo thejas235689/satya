@@ -1,0 +1,30 @@
+// PSS v3.0 LRM — Example 61: Overridden action (page 141)
+component TrafficGen {
+action SendTraffic
+rand int in [1..64] n_bursts;
+}
+}
+component PCIe : TrafficGen {
+override action SendTraffic { }
+}
+component USB : TrafficGen {
+override action SendTraffic { }
+}
+component pss_top {
+PCIe  pc1;
+USB   us1;
+action Entry {
+activity {
+do TrafficGen::SendTraffic;
+do PCIe::SendTraffic with { n_bursts > 4; };
+}
+}
+}
+
+9.3.1.1 Syntax
+Syntax 29—Buffer declaration
+The following also apply:
+a)
+Note that the buffer type does not imply any specific layout in memory for the specific data being
+stored.
+b)

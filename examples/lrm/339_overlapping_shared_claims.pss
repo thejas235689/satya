@@ -1,0 +1,44 @@
+// PSS v3.0 LRM — Example 339: Overlapping shared claims (page 460)
+component pss_top {
+  action share_addr_a {
+    rand transparent_addr_claim_s<trait_s>  addr_claim;
+    constraint default disable addr_claim.alloc_mode.access;
+    constraint addr_claim.alloc_mode.access == SHARED;
+    constraint default disable addr_claim.alloc_mode.sharing;
+    constraint addr_claim.alloc_mode.sharing == OVERLAP;
+    exec post_solve {
+      print("TAG : %0d\n", addr_claim.alloc_mode.tag);
+    }
+  }
+  action big_claim_a {
+    share_addr_a s[4];
+    rand trait_s trait;
+    constraint trait.region_id in [0..3];
+    // Claim from action s[0] shall overlap with claim from action s[1]
+// and vice-versa
+    constraint s[0].addr_claim.alloc_mode.tag == s[1].uid;
+    constraint s[1].addr_claim.alloc_mode.tag == s[1].uid;
+    // Claim from action s[2] shall overlap with claim from action s[3]
+ // and vice-versa
+    constraint s[2].addr_claim.alloc_mode.tag ==
+      s[3].uid;
+    constraint s[3].addr_claim.alloc_mode.tag ==
+      s[3].uid;
+    activity {
+      parallel {
+        replicate (i:4)
+s[i] with {
+addr_claim.size == 8;
+addr_claim.trait == this.trait;
+default disable addr_claim.alloc_mode.tag;
+}
+}
+}
+}
+}
+}
+
+that is thereby associated with a non-transparent space shall be flagged as an error. The PSS tool has all the
+information at solve time about the transparent address space necessary to perform allocation within the
+limits of the address space. More details about allocation and claim lifetime can be found in the following
+section.

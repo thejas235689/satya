@@ -1,0 +1,28 @@
+// PSS v3.0 LRM — Example 60: Abstract action (page 140)
+action sub_a {...};
+action compound_a {
+  sub_a a1, a2;
+  activity {
+    a1;
+    a2;
+  }
+}
+package mypkg {
+  abstract action base {
+    rand int i;
+    constraint i>5 && i<10;
+  }
+// action base remains abstract
+  extend action base {
+    rand int j;
+  }
+}
+component pss_top {
+  import mypkg::*;
+  action derived : base {
+    constraint i>6;
+    constraint j>9;
+  }
+}
+
+9.2.3.4 Overridden actions

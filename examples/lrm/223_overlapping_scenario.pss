@@ -1,0 +1,13 @@
+// PSS v3.0 LRM — Example 223: Overlapping scenario (page 307)
+action read {}
+action write {}
+monitor m {
+  activity {
+    overlap {
+      do read;
+      do write;
+    }
+  }
+}
+
+Figure 39—Overlapping scenario

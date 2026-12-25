@@ -1,0 +1,18 @@
+// PSS v3.0 LRM — Example 40: Set membership in variable range (page 115)
+constraint addr_c {
+  addr in [0x0000..0xFFFF];
+}
+struct s {
+    list<int> values = {3, 4, 5};
+    rand int v;
+    constraint v in [1,2] || v in values;
+}
+struct s {
+    rand int v, a, b;
+    constraint a < b;
+    constraint v in [1,2,a..b];
+}
+
+In the example below, v is constrained to be in arr, between the index a and the index b. Note that the
+constraint a <= b would be redundant because every possible solution that satisfies v in arr[a..b]
+would implicitly satisfy a <= b.

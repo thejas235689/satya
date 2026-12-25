@@ -1,0 +1,35 @@
+// PSS v3.0 LRM — Example 356: Customization of memory functions (page 489)
+import addr_reg_pkg::*;
+enum privilege_level_e {MACHINE, SUPERVISOR};
+extend struct mem_access_desc_s {
+rand privilege_level_e privilege;
+};
+import target bit[64] function supervisor_physical_to_virtual_addr(bit[64]
+physical_addr);
+component my_executor_c : executor_base_c {
+target function bit[64] addr_value(addr_handle_t hndl,
+const mem_access_desc_s mem_access_desc = {}) {
+bit[64] physical_addr = super.addr_value(hndl, mem_access_desc);
+if (mem_access_desc.privilege == MACHINE)
+return physical_addr;
+else
+return supervisor_physical_to_virtual_addr(physical_addr);
+}
+}
+}
+component pss_top {
+action write_a {
+rand bit[32] data;
+rand transparent_addr_claim_s<> claim;
+exec body {
+mem_access_desc_s desc;
+desc.privilege = SUPERVISOR;
+addr_handle_t h0 = make_handle_from_claim(claim);
+write32(h0, data, desc);
+}
+}
+}
+
+21.13.10 Target data structure setup example
+The following example demonstrates use of packed PSS data written to allocations on byte addressable
+space. It also demonstrates the use of address handles to construct complex data structures in target memory.

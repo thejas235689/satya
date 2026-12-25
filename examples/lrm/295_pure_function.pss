@@ -1,0 +1,31 @@
+// PSS v3.0 LRM — Example 295: Pure function (page 386)
+function string format_string(string format, type ... args);
+function void bar() {
+   string name = "John";
+   int age = 55;
+   string result;
+   result = format_string("name %s: age %d", name, age);
+}
+pure function int factorial(int n);
+action A {
+rand int vals[10];
+int factorial_vals[10];
+exec post_solve {
+foreach (vals[i]) {
+factorial_vals[i] = factorial(vals[i]);
+}
+}
+}
+
+Functions not returning a value (declared with void return type) may only be called as standalone procedural
+statements. Functions returning a value may be used as operands in expressions; the value of that operand is
+the value returned by the function. The function can be used as a standalone statement and the return value
+discarded by casting the function call to void:
+(void)function_call();
+Calling a nonvoid function as if has no return value shall be legal, but it is recommended to explicitly
+discard the return value by casting the function call to void, as shown above.
+Example 296 demonstrates calling various functions. In this example, the mem_segment_s buffer object
+captures information about a memory buffer with a random size. The specific address in an instance of the
+mem_segment_s object is computed using the alloc_addr function. alloc_addr is called after the
+solver has selected random values for the rand fields (specifically, size in this case) to select a specific
+address for the addr field.

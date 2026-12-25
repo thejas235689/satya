@@ -1,0 +1,5 @@
+// PSS v3.0 LRM — Example 57: Override specification (page 139)
+action
+base_c::base_a, illustrating clause a. Action inh2_c::base_a overrides inh1_c::base_a, and
+is marked override to comply with clause b.
+9.2.3 Examples

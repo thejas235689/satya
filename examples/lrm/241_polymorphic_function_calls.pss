@@ -1,0 +1,31 @@
+// PSS v3.0 LRM — Example 241: Polymorphic function calls (page 331)
+import std_pkg::*;
+component base_c {
+   target function void foo() {
+      message(LOW, "base_c::foo");
+   }
+
+   action call_foo {
+      exec body {
+         comp.foo();
+      }
+   }
+}
+component der_c : base_c {
+   function void foo() {
+      message(LOW, "der_c::foo");
+   }
+};
+component pss_top {
+   base_c b;
+   der_c d;
+   action test {
+      base_c::call_foo b_foo, d_foo;
+      constraint {b_foo.comp == this.comp.b;
+                  d_foo.comp == this.comp.d;}
+      activity {
+         b_foo;
+         d_foo;
+      }
+   }
+}

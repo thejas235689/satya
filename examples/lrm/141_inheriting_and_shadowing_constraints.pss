@@ -1,0 +1,46 @@
+// PSS v3.0 LRM — Example 141: Inheriting and shadowing constraints (page 220)
+constraint gt_a_list_elem(
+bit[64] val,
+list<bit[64]> l) {
+gt_a_list_elem_inner(val, l, 0);
+}
+constraint gt_a_list_elem_inner(
+bit[64] val,
+list<bit[64]> l,
+const bit[64] idx) {
+if (idx+1 < l.size()) {
+(val > l[idx]) || gt_a_list_elem_inner(val, l, idx+1);
+} else {
+(val > l[idx]);
+  }
+}
+buffer data_buff {
+rand int size;
+constraint size in [1..1024];
+constraint size_align { size%4 == 0; }       // 4-byte aligned
+}
+buffer corrupt_data_buff : data_buff {
+constraint size_align { size%4 == 1; }       // alignment 1 byte off
+constraint corrupt_data_size { size > 256; } // additional constraint
+}
+
+13.1.4 Action traversal in-line constraints
+Constraints on sub-action data attributes can be in-lined directly in the context of an action traversal
+statement in the activity clause (for syntax and other details, see 11.3.1).
+In the context of in-line constraints, attribute field paths of the traversed sub-action can be accessed without
+the sub-action field qualification. Fields of the traversed sub-action take precedence over fields of the
+containing action. Other attribute field paths are evaluated in the context of the containing action. In cases
+where the containing-action fields are shadowed (masked) by fields of the traversed sub-action, they can be
+explicitly accessed using the built-in variable this. In particular, fields of the context component of the
+containing action shall be accessed using the prefix path this.comp (see also Example 143).
+If a sub-action field is traversed uniquely by a single traversal statement in the activity clause, in-lining a
+constraint has the same effect as declaring the same member constraint on the sub-action field of the
+containing action. In cases where the same sub-action field is traversed multiple times, in-line constraints
+apply only to the specific traversal in which they occur.
+Unlike member constraints, in-line constraints are evaluated in the specific scheduling context of the action
+traversal statement. If attribute fields of sub-actions other than the one being traversed occur in the
+constraint, these sub-action fields shall have already been traversed in the activity. In cases where a sub-
+action field has been traversed multiple times, the most recently selected values are considered.
+Example 142 illustrates the use of in-line constraints. The traversal of a3 is illegal, because the path a4.f
+occurs in the in-line constraint, but a4 has not yet been traversed at that point. Constraint c2, in contrast,
+equates a1.f with a4.f without having a specific scheduling context, and is, therefore, legal and enforced.

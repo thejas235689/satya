@@ -1,0 +1,71 @@
+// PSS v3.0 LRM — Example 310: Exec tag with extension and inheritance (page 404)
+// Action A
+// Action A - extension
+component my_comp {
+struct tag {
+string name;
+}
+action A {
+exec declaration C = tag{.name="A"} : """
+// Action A
+""";
+}
+action B : A {
+exec declaration C = tag{.name="B"} : """
+// Action B
+""";
+}
+action C : A {
+}
+action D : A {
+exec declaration C = tag{.name="A"} : """
+// Action D
+""";
+}
+extend action A {
+exec declaration C = tag{.name="A"} : """
+// Action A - extension
+""";
+}
+action test {
+activity {
+do A;
+do B;
+do C;
+do D;
+}
+}
+}
+
+Action B defines its own exec declaration C, so it shadows the inherited declarations from A (including the
+extension). The tag has a different value than A; therefore, only its block is generated:
+// Action B
+Action C inherits both execs from A (original and extension), which share the same tag ("A"). These match
+with the execs already produced by action A. Since identical-tag blocks across instances shall be identical,
+one instance contributes while the others are suppressed. Therefore, C’s contribution is suppressed and does
+not appear in the final output.
+Action D defines its own exec declaration C but with the same tag ("A") as action A but with different
+content, so this results in an error.
+20.6 Target-template implementation for functions
+When integrating with languages that do not have the concept of a “function,” such as assembly language,
+the implementation for functions can be provided by target-template code strings.
+The target-template form of functions (see Syntax 99) allows interactions with a foreign language that do
+not involve a procedural interface. Examples are injecting assembly code or global variables into generated
+tests. The target-template forms of functions are always target implementations. Variable references may
+only be used in expression positions. Function return values shall not be provided, i.e., only functions that
+return void are supported. If a target-template function is an instance (non-static) function, PSS expressions
+embedded in the target code (using mustache notation) may make reference to the instance attributes,
+optionally using this. PSS comments can be added using the hash-inside-braces notation.
+See also 20.5.3 and 4.7.1.
+20.6.1 Syntax
+Syntax 99—Target-template function implementation
+The following also apply:
+a)
+Parameter direction shall be unspecified in the function prototype for target-template functions. This
+implies that the parameter direction (input, output, or inout) shall not be used. If the function dec-
+laration contains directions for parameters, this function shall not have a target-template implemen-
+tation.
+b)
+The prototype specified in the target template declaration shall match the prototype specified in the
+function declaration in the following way:
+1)

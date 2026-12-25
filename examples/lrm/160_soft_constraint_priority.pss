@@ -1,0 +1,39 @@
+// PSS v3.0 LRM — Example 160: Soft-constraint priority (page 239)
+struct S1 {
+rand bit[32] x;
+constraint soft x > 10;   // s1_1
+constraint soft x < 100; // s1_2
+}
+struct S2 : S1 {
+constraint soft x in [5..9]; // s2_1
+}
+action A1  {
+rand bit[32] y;
+constraint soft y > 10; // a1_1
+}
+action A2 : A1 {
+constraint soft y in [5..9]; // a2_1
+rand S2 f1;
+rand S1 f2;
+rand S2 f3;
+constraint f1.x < f2.x; // a2_2
+}
+extend action A2 {
+constraint soft y > 100; // a2_3
+}
+extend action A1 { // explain order
+constraint soft y > 200; // a1_2
+}
+action Entry {
+activity {
+do A2 with {
+soft y in [10, 20, 30]; // w_1
+soft y < f1.x;
+// w_2
+}
+}
+}
+
+When an attribute containing soft constraints is randomized via procedural randomization, only the soft
+constraints within the attribute being randomized and the inline constraints are considered from a priority
+perspective.

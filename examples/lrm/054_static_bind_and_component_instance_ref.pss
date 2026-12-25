@@ -1,0 +1,22 @@
+// PSS v3.0 LRM — Example 54: Static bind and component instance-ref (page 134)
+buffer my_buffer { }
+component ab_c {
+  action actA_a {
+    output my_buffer buf_out;
+  }
+}
+component delegator_c {
+  pool my_buffer my_buffer_p;
+  bind my_buffer_p *;
+  instance ref ab_c ab0_r;
+  ab_c ab1;
+}
+component pss_top {
+  pool my_buffer my_buffer_p;
+  bind my_buffer_p ab0.*;
+  ab_c ab0;
+  delegator_c   del;
+  init_down {
+    del.ab0_r = ab0;
+  }
+}

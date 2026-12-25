@@ -1,0 +1,20 @@
+// PSS v3.0 LRM — Example 326: Conversion to and from storage type (page 433)
+pure function float64 to_float(bit[52] mantissa, bit[11] exp, bit sign);
+typedef float_base_s<7,8> bfloat16_s;
+struct S {
+   exec post_solve {
+     float64 f1 = 20.25;
+     bfloat16_s f2;
+     float64 f3;
+     f2.sign = float_sign(f1);
+     // Unbias from 11-bit exponent, and bias for 8-bit
+     f2.exponent = float_exponent(f1) - (2**(11-1)-1) + (2**(8-1)-1);
+     // Use the leftmost bits, so we lose some precision
+     // but preserve the correct value.
+     f2.mantissa = float_mantissa(f1) >> (52-7);
+     f3 = to_float(
+        f2.mantissa << (52-7),
+        f2.exponent - (2**(8-1)-1) + (2**(11-1)-1),
+        f2.sign);
+   }
+}

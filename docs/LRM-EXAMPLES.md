@@ -20,19 +20,35 @@ apostrophe inside a word) is kept for documentation text swept in with the code.
 Only `ok` snippets are scored; the rest are listed with their own result.
 
 ```
-by status: {'ok': 188, 'truncated': 9}
-excluded (damaged by extraction, not parser failures): 9
-  of these, 0 still parse anyway (the parser is lenient)
+LRM examples extracted: 213  (models: 180, expression snippets: 33)
+models parsed (no error):        174 / 180  (96.7%)
 
-LRM examples extracted: 188  (models: 153, expression snippets: 35)
-models parsed (no error):        153 / 153  (100.0%)
-
-scorable examples:  130 of 153 models
-  contributed content:      130
-  silent (should not be 0): 0
-  fragments, not scorable:  5   (a constraint line or activity statement declares nothing)
-  damaged input, excluded:  18  (documentation text or elisions)
+scorable examples:  118 of 180 models
+  fragments, not scorable:  6   (a constraint line or activity statement declares nothing)
+  damaged input, excluded:  56  (documentation text or elisions)
+of ALL models, incl. fragments and damaged input: 112 / 180  (62.2%)
 ```
+
+**The six models that do not parse:**
+
+| example | title | error |
+|---|---|---|
+| Ex141 | Inheriting and shadowing constraints | `unexpected 'constraint' at top level` |
+| Ex153 | Unique constraint on a list slice | `unexpected 'constraint' at top level` |
+| Ex288 | Function availability | `expected a function body` |
+| Ex333 | Function delegation to executor | `unexpected 'A' at top level` |
+| Ex354 | Implementing primitive operations | `unexpected 'Figure' at top level` |
+| Ex366 | Target platform struct-based symbolics | `unexpected '{' at top level` |
+
+Ex354's `unexpected 'Figure'` is an extraction artefact (a figure caption swept
+in), not a parser failure — it should be classified `damaged`.
+
+**Figures from the previous revision of the standard.** The set was previously
+extracted from PSS 3.0: 188 examples, 153 models, **153/153 parsed (100%)**.
+Re-extracting from 3.1 produced 213 examples and exposed the six failures above
+— they cluster in inheritance, executors and function delegation, which the 3.0
+examples did not exercise. A conformance figure is only as good as the document
+it was taken from.
 
 Two bugs in the extractor made the earlier figures untrustworthy, and both are
 worth recording because they produced *plausible* numbers:
@@ -80,14 +96,16 @@ python3 tools/lrm_examples.py ./target/release/satya
 | Metric | Count |
 |--------|-------|
 | Example markers in the LRM | 321 (317 distinct examples) |
-| Examples yielding extractable code | **197** |
-| Dropped — prose-only, grammar listing, or fully elided | 124 |
-| …of the 197, `expression` snippets (literals/operators, not models) | 37 |
-| **Model snippets** | **160** |
-| Models parsed without error | **157 / 160 (98.1%)** |
-| Models parsed with real content beyond the wrapper | **121 / 160 (75.6%)** |
-| …of the parsed models, those containing an `activity {` | 73 |
-| …and those that schedule ≥ 1 step | **55** |
+| Examples yielding extractable code | **213** |
+| …of the 213, `expression` snippets (literals/operators, not models) | 33 |
+| **Model snippets** | **180** |
+| Models parsed without error | **174 / 180 (96.7%)** |
+| Models parsed with real content beyond the wrapper | **112 / 180 (62.2%)** |
+| …of the parsed models, those containing an `activity {` | 78 |
+| …and those that schedule ≥ 1 step | **44** |
+
+*Re-extracted from PSS 3.1. The previous table, from the 3.0 document, read
+197 / 37 / 160 / 157 (98.1%) / 121 (75.6%) / 73 / 55.*
 
 **Reading the two parse figures.** Satya's parser is deliberately lenient — it
 skips constructs it does not model rather than failing — so "parses without

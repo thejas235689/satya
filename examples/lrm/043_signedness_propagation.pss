@@ -1,0 +1,31 @@
+// PSS v3.0 LRM — Example 43: Signedness propagation (page 122)
+import std_pkg::*;
+component pss_top {
+  exec init_up {
+    bit[8] x = 0xf0;
+    bit[12] y = 0xff0;
+    print("x+y=%x\n", x+y); // the value of x is cast to 12 bits
+// printed result is 0xe0 - after overflow
+    bit[16] z = x+y; // result is 0x10e0
+// the values of x and y are cast to 16 bits
+    print("z=%x\n", z);
+  }
+}
+import std_pkg::*;
+component pss_top {
+  exec init_up {
+    bit[32] x = 1;
+    int y = -10;
+    if (x < y)
+      print("x is smaller than y\n");
+    else
+      print("x is not smaller than y\n");
+  }
+}
+
+Example 44 illustrates how the type propagation rules work when both integer and floating-point operands
+are involved. In the expression x + y + z, the largest bit size 32 is propagated to all operands. Therefore,
+x + y evaluates to 5, and the final result is 15.
+In the expression x + y + f, the sub-expression x + y is treated as self-determined, and according to bit
+size 2, it evaluates to 1. Then, the value 1 is converted to floating-point, and the final result of the
+expression is 11.

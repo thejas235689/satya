@@ -1,0 +1,16 @@
+// PSS v3.0 LRM — Example 14: Nested collection types (page 79)
+struct my_s1 {
+  int a, b;
+}
+struct my_s2 {
+  list<my_s1> my_list;
+  exec pre_solve {
+    my_s1 v1 = {.a=1,.b=2};
+    my_list.push_back(v1);
+    my_list[0].a = 10; // my_list == {{.a=10,.b=2}}, v1 == {.a=1,.b=2}
+  }
+}
+struct my_s {
+  list<map<string, int>> m_list_of_maps;
+  map<string, list<int>> m_map_of_lists;
+}

@@ -1,0 +1,13 @@
+// PSS v3.0 LRM — Example 152: Unique constraint on an array (page 230)
+struct my_struct {
+rand bit[4] in [0..12] A, B, C;
+constraint unique_abc_c {
+unique {A, B, C};
+}
+}
+struct my_struct {
+rand array<bit[4],5> my_arr;
+constraint unique_arr{
+unique my_arr;
+}
+}

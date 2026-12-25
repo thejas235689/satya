@@ -1,0 +1,26 @@
+// PSS v3.0 LRM — Example 305: Variable reference used to select the function (page 400)
+func_1(4);
+Example 306 shows how a procedural pre_solve exec block is used along with a target-template declaration
+exec block to allow programmatic declaration of target variable declarations. Besides mustache expression,
+the target-template block in this example uses a control-flow directive foreach.
+component top {
+struct S {
+rand int b;
+}
+action A {
+rand int a;
+rand S   s1;
+exec body C = """
+  printf("a={{a}} s1.b={{s1.b}} a+b={{a+s1.b}}\n");
+""";
+}
+}
+component top {
+action A {
+rand bit[2] func_id;
+rand bit[4] a;
+exec body C = """
+  func_{{func_id}}({{a}});
+""";
+}
+}

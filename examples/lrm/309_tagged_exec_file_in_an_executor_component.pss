@@ -1,0 +1,36 @@
+// PSS v3.0 LRM — Example 309: Tagged exec file in an executor component (page 403)
+struct shared_helpers_tag {}
+struct shared_helpers_s {
+exec declaration C = shared_helpers_tag : """
+static int helper_count = 0;
+static void shared_helper(int x) { helper_count += x; }
+""";
+};
+action a1 { shared_helpers_s h; };
+action a2 { shared_helpers_s h; };
+enum cache_op_e {CLEAN, INVALIDATE, CLEAN_INVALIDATE};
+struct cache_op_tag {
+cache_op_e kind;
+}
+action cache_op {
+rand cache_op_e kind;
+exec header C = cache_op_tag{.kind = kind} : """
+static inline void cache_op_{{kind}}(uint64_t addr) { /* ... */ }
+""";
+exec body C = "cache_op_{{kind}}(addr);";
+}
+component cpu_executor_c : executor_c<> {
+struct boot_tag {
+string target_id;
+}
+string target_id;
+exec file """boot_{{target_id}}.S""" = boot_tag{.target_id =
+target_id} : """
+.global _start_{{target_id}}
+_start_{{target_id}}: /* ... */
+""";
+}
+
+In Example 309, when two or more instances of cpu_executor_c resolve to the same target_id
+(e.g., several actions targeting the same CPU), the boot stub is written into boot_<target_id>.S
+exactly once. Distinct target_id values produce distinct files.

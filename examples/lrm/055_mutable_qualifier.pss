@@ -1,0 +1,56 @@
+// PSS v3.0 LRM — Example 55: Mutable qualifier (page 136)
+component my_comp_c {
+string name;
+action A_a {
+rand int in [1..100] s;
+ref pss_top top_comp;
+exec post_solve {
+// update sum if needed
+if (top_comp != null) {
+top_comp.add_to_sum(s);
+if (!(comp in top_comp.used_comps))  {
+top_comp.used_comps.push_back(comp);
+}
+}
+}
+}
+}
+component pss_top {
+my_comp_c comp_arr[3];
+mutable int total_sum;
+mutable list<ref my_comp_c> used_comps;
+exec init_down {
+foreach (c: comp_arr [i]) {
+//name cannot be changed in later phase because it's immutable
+c.name = std_pkg::format("comp_arr[%d]", i);
+}
+}
+solve function void add_to_sum(int sum) {
+total_sum = total_sum + sum ;
+}
+action test {
+rand int in [1..10] rep;
+activity {
+repeat (rep)
+do my_comp_c::A_a {.top_comp = comp;};
+}
+exec pre_body {
+std_pkg::print("Total sum: %d\n", comp.total_sum);
+foreach (c: comp.used_comps) {
+std_pkg::print("comp.name: %s\n", c.name);
+}
+}
+}
+}
+
+The following rules apply to pure components, that is, component types declared with the pure modifier:
+a)
+In the scope of a pure component, it shall be an error to declare action and monitor types, pool
+instances, pool binding directives, non-static data attributes, instances of non-pure component
+types, exec blocks, or to specify cover statements.
+b)
+A pure component may be instantiated under a non-pure component. However, a non-pure com-
+ponent may not be instantiated under a pure component.
+c)
+A pure component may not be derived from a non-pure component. However, both a pure compo-
+nent and a non-pure component may be derived from a pure component.

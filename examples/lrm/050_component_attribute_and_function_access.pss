@@ -1,0 +1,42 @@
+// PSS v3.0 LRM — Example 50: Component attribute and function access (page 130)
+component my_comp_c {
+  int f;
+  struct S {
+    rand int g;
+    exec post_solve {
+      g = f; // ILLEGAL: S may not refer to instance-specific field of
+             // my_comp_c. NOTE: 'g = my_comp_c::f;' would be legal if
+             // f were 'static const int f'
+    }
+  }
+  solve function void print_f() {
+    print ("%d", f);
+  }
+  action A_a {
+    rand S s;
+    exec post_solve {
+      comp.print_f(); // comp handle required to access 'print_f'
+    }
+  }
+}
+
+component pss_top {
+  my_comp_c comp1, comp2, comp3;
+  exec init_up {
+    comp1.f = 6; comp2.f = 7; comp3.f = 8;
+  }
+  action entry_a {
+    activity {
+      do my_comp_c::A_a;
+    }
+  }
+}
+
+compound actions cannot instantiate actions that are defined in components outside their context component
+hierarchy. Similarly, monitors and cover statements cannot reference actions or other monitors that are
+defined in components outside their context component hierarchy. This maximizes the reusability of
+components in other contexts.
+9.1.5.2 Examples
+Example 51 illustrates the need to define a sub-action in a containing component or its sub-tree. In action
+graphics::gr_a, the traversal of bus_c::write is illegal since the component bus_c is not
+instantiated in the action's containing component (graphics).

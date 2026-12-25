@@ -1,0 +1,49 @@
+// PSS v3.0 LRM — Example 347: Negative offset usage (page 477)
+component cpu_c {
+int myid;
+bit[32] region_offset;
+bool is_region_offset_negative;
+action cpu_config_a {
+lock executor_r executor_l;
+rand bit[64] in [0, 256] data;
+rand transparent_addr_claim_s<trait_s> claim;
+constraint claim.size in [8, 16];
+constraint claim.alignment == 4;
+addr_handle_t handle;
+exec pre_body {
+handle = make_handle_from_claim(claim);
+// Region 1 is virtualized differently for each cpu instance
+// differently
+if (get_tag(handle) == "region1") {
+handle = make_handle_from_handle(handle, comp.region_offset,
+comp.is_region_offset_negative);
+}
+}
+exec body {
+addr_reg_pkg::write64(handle, data);
+}
+}
+}
+component pss_top {
+cpu_c cpu_core[NOF_EXECUTORS];
+transparent_addr_space_c<trait_s> mem;
+exec init_down {
+foreach(cpu_entry:cpu_core[i]) {
+cpu_entry.myid = i;
+}
+cpu_core[0].region_offset = 0x2000;
+cpu_core[0].is_region_offset_negative = false;
+cpu_core[1].region_offset = 0x2000;
+cpu_core[1].is_region_offset_negative = true;
+transparent_addr_region_s<trait_s> region0, region1;
+region0.size = 128;
+region0.addr = 0x10000;
+region0.trait.id = 0;
+region0.tag = "region0";
+(void)mem.add_region(region0);
+region1.size = 128;
+region1.trait.id = 1;
+region1.addr = 0x20000;
+region1.tag = "region1";
+(void)mem.add_region(region1);
+}

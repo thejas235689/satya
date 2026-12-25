@@ -1,0 +1,29 @@
+// PSS v3.0 LRM — Example 75: Template parameter type restriction (page 154)
+struct my_container_s <struct T> {
+  T t_attr;
+}
+struct my_template_s <type T> {
+  T t_attr;
+}
+struct base_t {
+  rand bit[4] core;
+}
+struct my_sub1_t : base_t {
+  rand bit[4] add1;
+}
+struct my_sub2_t : base_t {
+  rand bit[4] add2;
+}
+buffer b1 : base_t { }
+buffer b2 : base_t { }
+abstract action my_action_a <buffer B : base_t> {
+}
+struct my_container_s  <struct T : base_t = my_sub1_t> {
+  T t_attr;
+  constraint t_attr.core >= 1;
+}
+
+The base type of the template type may also be a type parameter. In this way, the inheritance can be
+controlled when the template type is instantiated.
+In Example 76, the my_container_s template struct inherits from the struct type template type
+parameter.

@@ -1,0 +1,2 @@
+// PSS v3.0 LRM — Example 288: Function availability (page 382)
+function called in an exec body block.

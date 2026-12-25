@@ -1,0 +1,25 @@
+// PSS v3.0 LRM — Example 299: Explicit specification of the implementation language (page 394)
+package known_c_functions {
+import C function generic_functions::compute_expected_value;
+}
+
+target-template implementation). Only static functions defined in a component or in a package may be
+exported.
+20.4.2.1 Syntax
+Syntax 96—Exported function
+Return values and parameter values of exported functions are restricted to the following types:
+a)
+bit or int, provided width is no more than 64 bits
+b)
+bool
+c)
+enum, provided width of the base type is no more than 64 bits
+d)
+float32 or float64
+e)
+string
+f)
+chandle
+g)
+struct, provided all fields are of a type supported for export functions and provided that the function
+declares the parameter as “const”

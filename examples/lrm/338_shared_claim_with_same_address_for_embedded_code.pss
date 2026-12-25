@@ -1,0 +1,42 @@
+// PSS v3.0 LRM — Example 338: Shared claim with same address for embedded code using same compilation unit (page 459)
+package user_executor_pkg {
+import executor_pkg::*;
+import addr_reg_pkg::*;
+import addr_pkg::*;
+const int NOF_EXECUTORS = 4;
+const int NOF_CLUSTERS = 2;
+enum lang_e {C, SV};
+struct cpu_executor_trait : executor_trait_s {
+rand int in [0..NOF_EXECUTORS-1] cpu_id;
+rand int in [0..NOF_CLUSTERS-1] cluster_id;
+rand lang_e lang;
+};
+resource executor_r : executor_claim_s < cpu_executor_trait > {
+constraint instance_id == trait.cpu_id;
+rand addr_claim_s<mem_addr_trait_s> claim;
+constraint claim.size == 128;
+constraint default disable claim.alloc_mode.access;
+constraint default disable claim.alloc_mode.sharing;
+constraint default disable claim.alloc_mode.skipping;
+constraint
+if (trait.lang == C) {
+claim.alloc_mode.access == SHARED;
+claim.alloc_mode.skipping == DONT_SKIP;
+claim.alloc_mode.sharing == SAME_ADDRESS;
+} else {
+claim.alloc_mode.skipping == SKIP;
+};
+constraint default disable claim.alloc_mode.tag;
+// assuming pss_top.cluster is an array of PSS component instances
+// representing the available clusters;
+constraint
+claim.alloc_mode.tag == pss_top.cluster[trait.cluster_id].uid;
+};
+}
+
+Example 339 illustrates how overlapping shared claims are specified. The address space has four regions
+with 1024 bytes each. The big_claim_a action randomly picks a region. The big_claim_a constrains
+allocation for four share_addr_a actions: 1) Constrain for allocation of size 8 bytes each (constraining
+size attribute). 2) Constrain for sharing bytes (using SHARED allocation access mode). 3) Constrain to have
+the same traits. 4) Constrain to how sharing between the actions shall overlap. 1 and 2 shall overlap and 2
+and 3 shall overlap, based on the constraint over their respective tag attribute. The chosen tag is the unique

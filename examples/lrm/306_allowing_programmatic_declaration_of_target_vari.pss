@@ -1,0 +1,34 @@
+// PSS v3.0 LRM — Example 306: Allowing programmatic declaration of target variable declarations (page 401)
+static my_int16 field__0;
+static my_int64 field__1;
+static my_int16 field__2;
+20.5.4 Exec block tag
+Syntax 98—Exec block tag
+A target template exec block may be associated with a tag value used to determine equivalence between
+exec blocks during generation. The tag is used solely for determining whether multiple exec blocks match
+for the purposes of code generation deduplication. The exec tag does not affect action traversal, solve
+behavior, or runtime execution.
+The exec tag may be specified for target template exec blocks of kinds header, declaration, run_start,
+run_end, and exec file blocks. The tag is not permitted on native exec blocks, on body (which is invoked per
+traversal), or on solve execs (init_down, init_up, pre_solve, post_solve, pre_body).
+The exec tag shall be specified as a struct type, optionally followed by a struct literal. The exec tag shall be
+evaluated using a temporary instance of the specified struct type, constructed at the time the target template
+enum obj_type_e {my_int8,my_int16,my_int32,my_int64};
+import solve function string get_unique_obj_name();
+buffer mem_buff_s {
+  rand array<obj_type_e,3> obj_types;
+  array<string,3> obj_names;
+
+  exec post_solve {
+repeat (i: 3)
+obj_name[i] = get_unique_obj_name();
+  }
+
+  // declare an object in global space
+  exec declaration C = """
+{% foreach (obj_name: obj_names[i]) %}
+
+static {{obj_types[i]}} {{obj_name}};
+{%%}
+  """;
+}

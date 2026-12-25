@@ -1,0 +1,102 @@
+// PSS v3.0 LRM — Example 287: Order of evaluation for run_start exec (page 377)
+component A_executor_c : executor_c<> {
+exec run_start { ... }
+}
+component C_execution_unit : target_execution_unit_c {
+exec run_start { ... }
+}
+component my_comp {
+A_executor_c t;
+C_execution_unit e;
+exec run_start { ... }
+exec init_down {
+set_executor(t);
+t. set_target_execution_unit(e);
+}
+action act {
+exec run_start { ... }
+exec body { ... }
+}
+}
+component pss_top {
+my_comp c1,c2;
+action test {
+activity {
+parallel {
+do my_comp::act with {comp == pss_top.c1};
+do my_comp::act with {comp == pss_top.c2};
+}
+}
+}
+}
+
+Example 287 demonstrates the order in which run_start exec will be evaluated depending on the component
+hierarchy:
+pss_top
+|—— c1 : my_comp
+|
+|—— t : A_executor_c
+|
+|—— e : C_execution_unit
+|
+|—— action act
+|—— c2 : my_comp
+|—— t : A_executor_c
+|—— e : C_execution_unit
+|—— action act
+Executor 1:
+1. run_start of pss_top.c1.e
+2. run_start of pss_top.c1.t
+3. run_start of pss_top.c1
+4. run_start of action act
+Executor 2:
+1. run_start of pss_top.c2.e
+2. run_start of pss_top.c2.t
+3. run_start of pss_top.c2
+4. run_start of action act
+Executor 1 and Executor 2 can be interleaved, for example:
+1. Executor 1: run_start of pss_top.c1.e
+2. Executor 1: run_start of pss_top.c1.t
+3. Executor 2: run_start of pss_top.c2.e
+4. Executor 1: run_start of pss_top.c1
+5. Executor 2: run_start of pss_top.c2.t
+6. Executor 2: run_start of pss_top.c2
+7. Executor 2: run_start of action act
+8. Executor 1: run_start of action act
+The same output would be received if the execution unit is instantiated under pss_top:
+pss_top
+|—— c1 : my_comp
+|
+|—— t : A_executor_c
+|
+|—— action act
+|—— c2 : my_comp
+|—— t : A_executor_c
+|——action act
+|—— e : C_execution_unit
+If a single executor is defined in pss_top the hierarchy and exec order will be as follows:
+pss_top
+|—— c1 : my_comp
+|
+|—— action act
+|—— c2 : my_comp
+|——action act
+|—— e : C_execution_unit
+|—— t : A_executor_c
+1. run_start of pss_top.e
+2. run_start of pss_top.t
+
+3. run_start of pss_top.c1
+4. run_start of pss_top.c2
+5. run_start of action c1::act
+6. run_start of action c2::act
+20.2 Functions
+Functions are a means to encapsulate behaviors used by actions and other entities to implement test
+scenarios. Functions are called in procedural description contexts, and are akin to procedures in
+conventional programming languages.
+Functions can be declared in global, package, or component scopes. Functions can be static or instance
+(non-static) functions. A global or package function is always static. A component function can be explicitly
+declared as static. If a component function is non-static, each function call is associated with a specific
+instance of that component type.
+A function may be defined in one of three ways:
+—

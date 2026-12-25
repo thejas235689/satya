@@ -1,0 +1,30 @@
+// PSS v3.0 LRM — Example 330: Simple executor assignment (page 439)
+component C {
+   executor_c<> e;
+   executor_group_c<> eg;
+   exec init_down {
+      eg.add_executor(e);
+   }
+   action A {
+      rand executor_claim_s<> ec;
+      exec body C = """
+         do_something();
+      """;
+   };
+};
+component pss_top {
+   C c1,c2;
+
+   action test {
+      C::A a1, a2, a3;
+      activity {
+         parallel {
+            a1 with { comp == this.comp.c1; };
+            a2 with { comp == this.comp.c1; };
+            a3 with { comp == this.comp.c2; };
+         }
+      }
+   };
+};
+
+21.7.2.3 Claim trait semantics

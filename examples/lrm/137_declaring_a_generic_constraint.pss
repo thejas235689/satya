@@ -1,0 +1,12 @@
+// PSS v3.0 LRM — Example 137: Declaring a generic constraint (page 218)
+action B {
+  action bit[32]    addr;
+
+  constraint dyn_addr1_c() {
+    addr in [0x1000..0x1FFF];
+  }
+
+  constraint dyn_addr2_c() {
+    addr in [0x2000..0x2FFF];
+  }
+}

@@ -1,0 +1,16 @@
+// PSS v3.0 LRM — Example 239: Declaring derived components and actions (page 329)
+component base_c {
+ action base_a {
+ rand int i;
+ rand bit[32] b;
+ constraint {i < 10;}
+ constraint c {b > 7;}
+ }
+}
+component der_c : base_c {
+ action der_a : base_a {
+ rand int j;
+ constraint {j > 5 -> i < 5;}
+ constraint c {j < 10 -> b < 128;}
+ }
+}

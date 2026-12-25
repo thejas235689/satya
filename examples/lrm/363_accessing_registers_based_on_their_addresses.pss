@@ -1,0 +1,103 @@
+// PSS v3.0 LRM — Example 363: Accessing registers based on their addresses (page 500)
+component sub_blk : reg_group_c {
+reg_c<bit[32]>         r1;
+reg_c<bit[32]>         r2;
+reg_c<bit[32]>         r3;
+//
+reg_c<bit[32]>         r256;
+}
+component reg_blk : reg_group_c {
+sub_blk        s1;
+sub_blk        s2;
+}
+component pss_top {
+reg_blk       regs;
+action Entry {
+exec body {
+addr_handle_t s2_h = regs.s2.get_handle();
+repeat (ri : 256) {
+write32(make_handle_from_handle(s2_h, 4*ri), 0);
+}
+}
+}
+}
+
+
+offset = comp.a.get_offset_of_instance("b") +
+            comp.a.b.get_offset_of_instance("c") +
+
+         comp.a.b.c.get_offset_of_path(path)
+where path is the list [ {"d", 4}, {"reg", 0} ].
+c)
+The handle for the access is calculated as make_handle_from_handle(h, offset), where
+h is the handle set using set_handle() on the top-level register group.
+21.14.6 Symbolic register names
+Register instances (of type reg_c<>) within a register group hierarchy are currently accessed using address
+handles computed from the get_offset_* functions (see 21.14.2) and the handle set via
+set_handle() (see 21.14.3). The resulting generated target code refers to registers by their resolved
+numeric address values.
+It is sometimes beneficial to refer to a register by a symbolic name rather than a numeric address. This can
+facilitate compile-time type checking, improve readability of generated code for software developers, and
+allow a PSS model to align with symbolic register definitions already present in an existing software stack.
+This section defines extensions to reg_group_c and to addr_reg_pkg that enable symbolic register
+access as an alternative to address-handle-based access.
+21.14.6.1 Mnemonic functions on reg_group_c
+Three new functions are added to reg_group_c alongside the existing get_offset_* and
+set_handle() declarations, together with a new set_mnemonic() function as shown in Syntax 164.
+Syntax 164—Mnemonic functions on reg_group_c
+—
+get_mnemonic_of_instance(name): Returns the mnemonic fragment to be appended when
+traversing to a non-array child element with the specified name.
+—
+get_mnemonic_of_instance_array(name, index): Returns the mnemonic fragment to
+be appended when traversing to an element index of the child array with the specified name.
+pure component reg_group_c {
+// Existing declarations (21.14.2, 21.14.3):
+pure function bit[64] get_offset_of_instance(string name);
+pure function bit[64] get_offset_of_instance_array(string name, int index);
+pure function bit[64] get_offset_of_path(list<node_s> path);
+solve function void   set_handle(addr_handle_t addr);
+// New additions:
+solve pure function string get_mnemonic_of_instance(string name);
+solve pure function string get_mnemonic_of_instance_array(string name,
+int index);
+solve pure function string get_mnemonic_of_path(list<node_s> path);
+solve function void        set_mnemonic(string prefix);
+};
+
+—
+get_mnemonic_of_path(path): Returns the mnemonic fragment for the sub-hierarchy
+rooted at this group and described by the path, a list of node_s objects. The semantics of path
+match those of the corresponding get_offset_of_path() argument (see 21.14.2).
+—
+set_mnemonic(prefix): Sets a root-level prefix string for the top-level register group. When
+non-empty, this prefix is prepended to the concatenated mnemonic before the first
+—
+get_mnemonic_* contribution. It may only be called on a top-level register group instance (i.e.,
+on the same instance that set_handle() is called on).
+Rules:
+a)
+For
+a
+given
+register
+group,
+users
+shall
+provide
+the
+implementation
+of
+either
+get_mnemonic_of_path()
+or
+of
+both
+get_mnemonic_of_instance()
+and
+get_mnemonic_of_instance_array(). It shall be an error to provide an implementation of
+all three functions.
+b)
+The argument semantics of each mnemonic function are identical to those of the corresponding
+get_offset_* function in the same component type (see 21.14.2).
+c)

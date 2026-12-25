@@ -1,0 +1,38 @@
+// PSS v3.0 LRM — Example 153: Unique constraint on a list slice (page 231)
+constraint form.
+13.1.11.1 Syntax
+Syntax 65—Default constraints
+The following also apply:
+a)
+A default value constraint has the same semantics as the corresponding equality constraint, unless
+explicitly disabled. The equality shall hold, and conflict with other constraints shall be flagged as a
+contradiction.
+b)
+A default disable constraint is a directive to remove default constraints on the designated attribute,
+if any are specified.
+c)
+hierarchical_id for both default and default disable constraints shall be a random attribute (a field
+with rand modifier). It shall be an error to apply a default constraint on a non-rand attribute.
+d)
+Multiple default constraints and default disable constraints may be applied to the same attribute,
+with the following precedence rules:
+struct my_struct {
+rand list<int> my_list;
+int my_list_size;
+rand int M, N;
+constraint {
+M <= N;
+M < my_list_size;
+N >= 0;
+}
+constraint unique_list_slice {
+unique my_list[M..N];
+}
+exec pre_solve {
+// initialize the list size
+repeat (5) {
+my_list.push_back(0);
+}
+my_list_size = my_list.size();
+}
+}

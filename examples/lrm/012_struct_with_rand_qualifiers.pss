@@ -1,0 +1,13 @@
+// PSS v3.0 LRM — Example 12: Struct with rand qualifiers (page 78)
+struct axi4_trans_req {
+rand bit[32]
+axi_addr;
+rand bit[32]
+axi_write_data;
+bit
+is_write;
+rand bit[4]
+prot;
+rand bit[2]
+sema4;
+}

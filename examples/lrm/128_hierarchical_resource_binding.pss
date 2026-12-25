@@ -1,0 +1,39 @@
+// PSS v3.0 LRM — Example 128: Hierarchical resource binding (page 207)
+action sub_a {
+  lock  res_r rlkA, rlkB;
+  share res_r rshA, rshB;
+}
+action compound_a {
+  lock  res_r crlkA, crlkB;
+  share res_r crshA, crshB;
+  sub_a a1, a2;
+  activity {
+    schedule {
+      a1;
+      a2;
+    }
+    bind crlkA {a1.rlkA, a2.rlkA};
+    bind crshA {a1.rshA, a2.rshA};
+    bind crlkB {a1.rlkB, a2.rshB};
+    bind crshB {a1.rshB, a2.rlkB}; //illegal
+  }
+}
+
+12. Pools
+Pools are used to determine possible assignment of objects to actions, and thus shape the space of legal test
+scenarios. Pools represent collections of resources, state variables, and connectivity for data flow purposes.
+Flow object exchange is always mediated by a pool. One action outputs an object to a pool and another
+action inputs it from that same pool. Similarly, actions lock or share a resource object within some pool.
+Pools are structural entities instantiated under components. They are used to determine the accessibility that
+actions (see 9.2) have to flow and resource objects. This is done by binding object reference fields of action
+types to pools of the respective object types. Bind directives in the component scope associate resource
+references with a specific resource pool, state references with a specific state pool (or state variable), and
+buffer/stream object references with a specific data flow object pool (see 12.3).
+12.1 Syntax
+Syntax 55—Instantiation of pool
+In Syntax 55, type_identifier refers to a flow/resource object type, i.e., a buffer, stream, state, or resource
+struct type.
+The expression applies only to pools of resource type; it specifies the number of resource instances in the
+pool. If omitted, the size of the resource pool defaults to 1.
+The following also apply:
+a)

@@ -1,0 +1,14 @@
+// PSS v3.0 LRM — Example 163: Distribution directive soft constraint (page 241)
+struct S1 {
+rand bit[4] a1;
+constraint soft a1 == 5;
+}
+struct S2 {
+rand bit[4] a2;
+constraint soft a2 == 7;
+}
+struct S3 {
+rand S1 v1;
+rand S2 v2;
+constraint v1.a1 == v2.a2;
+}

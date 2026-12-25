@@ -1,0 +1,38 @@
+// PSS v3.0 LRM — Example 346: Make_handle_from_claim example (page 475)
+function addr_handle_t make_handle_from_claim
+(addr_claim_base_s claim, bit[64] offset = 0, bool sub = false);
+action my_action {
+  rand transparent_addr_claim_s<> claim;
+  constraint claim.size == 128;
+  constraint claim.alignment == 2**4;
+  exec body {
+    int offset = 16;
+    int data = 128;
+    addr_handle_t h0 = make_handle_from_claim(claim);
+    write32(h0, data); // access API defined in 21.13.9.1
+    // Address handle from claim with an offset
+    addr_handle_t h1 = make_handle_from_claim(claim, offset);
+    write32(h1, data);
+  }
+};
+
+21.13.4.2 Make_handle_from_handle function
+The function make_handle_from_handle() creates an address handle from another handle, given an
+offset.
+Syntax 149—Make_handle_from_handle function
+The make_handle_from_handle function arguments are:
+—
+A handle that was created by a different call to a make_handle function
+—
+An offset value, of a 64-bit type
+—
+An optional offset subtraction choice (sub), of type bool
+The returned handle’s resolved address will be the sum of the handle parameter’s resolved address and the
+offset if sub is false (default) and the handle parameter’s resolved address minus the offset if sub is true. The
+return value of the function is of type addr_handle_t.
+Example 347 shows how usage of a negative offset can assist in creating different virtual addresses for
+different cpu’s using the same physical address space. When accessing region1, the cpu_core[0] offsets
+will be positive, and the cpu_core[0] offset will be negative. The offsets and their direction are
+configured at the top level in pss_top.
+function addr_handle_t make_handle_from_handle
+(addr_handle_t handle, bit[64] offset, bool sub = false);

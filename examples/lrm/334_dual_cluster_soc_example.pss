@@ -1,0 +1,39 @@
+// PSS v3.0 LRM — Example 334: Dual-cluster SOC example (page 447)
+// Uart executor trait
+struct uart_xtor_trait_s : executor_trait_s {
+  rand int id;
+  rand int cluster_id;
+}
+// cpu executor trait
+struct cpu_executor_trait : executor_trait_s {
+  rand int cluster_id;
+  rand int core_id;
+  rand core_type_e core_type;
+};
+// executor types
+component cpu_executor_c : executor_c<cpu_executor_trait> {}
+component c_cpu_executor_c : cpu_executor_c {}
+component sv_cpu_executor_c : cpu_executor_c {}
+component uart_xtor_executor_c : executor_c<uart_xtor_trait_s> {}
+// riscv target execution unit
+component riscv_execution_unit_c : target_execution_unit_c {
+  exec init_down {
+    set_target_language(target_language_e::C);
+    set_filename("riscv");
+  }
+}
+// dsp target execution unit
+component dsp_execution_unit_c : target_execution_unit_c {
+  exec init_down {
+    set_target_language(target_language_e::C);
+    set_filename("dsp");
+  }
+}
+// sv target execution unit, used for core bus in second cluster
+// and all 8 uart transactor stimulus code
+component sv_execution_unit_c : target_execution_unit_c {
+  exec init_down {
+    set_target_language(target_language_e::SV);
+    set_filename("sv_testbench");
+  }
+}

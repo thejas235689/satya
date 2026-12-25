@@ -449,7 +449,7 @@ satya/
     demo.pss         example PSS model
     demo.json        the same model in JSON
     pss_mini.rs      single-file library walkthrough
-    lrm/             197 code examples extracted from the PSS v3.1 standard
+    lrm/             213 code examples extracted from the PSS v3.1 standard
     opentitan/       PSS models of OpenTitan's UART and AES IPs
   tools/
     pss_corpus_check.py   runs Satya against the shared PSS corpus

@@ -1,0 +1,35 @@
+// PSS v3.0 LRM — Example 18: Declaring a list in a struct (page 83)
+component pss_top {
+  array<bit[16],5> foo_arr;
+  set  <bit[16]>   foo_set;
+  exec init_up {
+    foo_arr = {1, 2, 3, 4, 4};    // Array initialization assignment
+    foo_arr[0] = 5;               // Use of [] to select an array element
+    foo_set = foo_arr.to_set();   // Use of to_set() method
+  }
+  action A{ rand bit[16] x; }
+  action B{}
+  action C{}
+  action traverse_array_a {
+    // foo_arr has 5 elements and foo_set has 4
+rand int in [1..] y;
+constraint y < comp.foo_arr.size(); // Use of size() method in constraint
+    activity {
+      foreach (elem: comp.foo_arr)           // "foreach" used on an array
+do A with { x == elem; };
+        if (comp.foo_arr[0] > 3)
+          do A;
+        else if (4 in comp.foo_arr)          // Use of "in" operator
+          do B;
+        else if (comp.foo_arr.size() < 4)    // Use of size() method
+          do C;
+    }
+  }
+}
+struct my_s {
+  list<int> my_list;
+}
+
+7.9.3.1 List operators
+The following operators are defined for lists:
+Index operator []

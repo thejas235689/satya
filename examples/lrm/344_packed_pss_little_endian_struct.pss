@@ -1,0 +1,20 @@
+// PSS v3.0 LRM — Example 344: Packed PSS little-endian struct (page 471)
+enum endianness_e {LITTLE_ENDIAN, BIG_ENDIAN};
+struct packed_s <endianness_e e = LITTLE_ENDIAN> {};
+struct my_packed_struct : packed_s<LITTLE_ENDIAN> {
+   bit[6] A;
+   bit[2] B;
+   bit[9] C;
+   bit[7] D;
+   bit[6] E;
+}
+
+Register packing will start from field A. The least significant bit of A would go in the least significant bit of
+the register, as shown in Figure 54. Field B would go after field A. The least significant bit of B would go in
+the lowest bit after A in the packed register, and so on. The layout of the packed struct in byte-addressable
+space is shown in Figure 55. (X means “don’t-care bit” in Figure 54 and Figure 55.)
+Figure 54—Little-endian struct packing in register
+Figure 55—Little-endian struct packing in byte-addressable space
+21.13.1.3 Big-endian packing example
+A packed struct is shown in Example 345. This struct has 30 bits. A register for packing this struct would
+have 4 bytes.

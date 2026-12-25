@@ -1,0 +1,88 @@
+// PSS v3.0 LRM — Example 333: Function delegation to executor (page 444)
+function void my_target_op(int param) {
+if (executor() != null ) {
+   executor().my_target_op_impl(param);
+} else {
+      // default implementation
+}
+}
+extend component executor_base_c {
+   function void my_target_op_impl(int param);
+};
+component A_executor_c : executor_c<> {
+   function void my_target_op_impl(int param) {
+      // implementation for execution agent of type A
+   }
+};
+component B_executor_c : executor_c<> {
+   function void my_target_op_impl(int param) {
+      // implementation for execution agent of type B
+   }
+};
+component pss_top {
+   executor_group_c<> exe_g;
+   A_executor_c a_exe;
+   B_executor_c b_exe;
+   exec init_down {
+      exe_g.add_executor(a_exe);
+      exe_g.add_executor(b_exe);
+   }
+   action call_op {
+      rand executor_claim_s<> my_exe;
+
+ exec body {
+
+ my_target_op(10);
+      }
+ };
+};
+function void set_executor(ref executor_base_c xtr);
+
+A component may explicitly specify its executor by calling the set_executor function in its exec init_up or
+init_down block. Each component instance has at most one associated executor. Consecutive invocation of
+the set_executor function overrides the previous value.
+If a component instance does not explicitly assign an executor, it is automatically assigned the executor of
+its parent component in the component-instance hierarchy. If no executor can be determined for a
+component instance by explicit assignment or inheritance, and the component type defines one or more
+component-level target exec blocks, it is an error.
+The component’s executor serves as the default for actions scheduled on that instance if those actions do not
+explicitly claim an executor. Actions may claim a different executor explicitly; this does not change the
+component’s executor.
+An executor implicitly serves as its own executor and does not require explicit assignment. Assigning any
+other executor to an executor instance shall be an error.
+It shall be an error for an execution unit to explicitly or implicitly assign an executor that references a
+different execution unit.
+21.8 Target execution units
+21.8 defines how executors are used by PSS tools to determine how scenario entities are realized. Target
+execution units are used by PSS tools to group executor realizations into common files that share the same
+target language, enabling those realizations to be compiled together using the target platform’s compilation
+tools. Each executor instance holds a reference to a target execution unit instance, which tools can use to
+determine the file in which the executor’s realizations should be placed.
+Syntax 132—Target_execution_unit_c
+The PSS target execution unit component type definition is part of the executor_pkg package. A target
+execution unit component is strictly a test-realization artifact. It shall be an error to declare in its scope
+scenario model elements, namely: action types, pool instances, and pool binding directives.
+package executor_pkg {
+enum target_language_e {C, CPP, SV};
+component target_execution_unit_c {
+solve function void set_filename(string filename);
+solve function string get_filename();
+solve function void set_target_language(target_language_e lang);
+solve function target_language_e get_target_language();
+}
+component executor_base_c {
+solve function void set_target_execution_unit(
+ref target_execution_unit_c target_execution_unit);
+solve function ref target_execution_unit_c get_target_execution_unit();
+}
+}
+
+The target_language_e enum type is used by the tool to contain the languages supported by the tool
+and can be extended accordingly.
+The target execution unit has the following functions:
+—
+set_filename/get_filename: Used to set and get a filename. The filename is a string
+used by a PSS tool to construct file names. The filename value serves as the root for the name of
+the generated test file in the file system, with a target-language-specific extension and possibly a test
+prefix prepended. For example, for C, the tool may generate two files (<filename>.c and
+<filename>.h).

@@ -1,0 +1,18 @@
+// PSS v3.0 LRM — Example 240: Default pool with inheritance (page 330)
+resource cpu_core_s {
+}
+component base_c {
+  pool[4] cpu_core_s cpu_p;
+  bind cpu_p *;
+  action act1_a {
+    share cpu_core_s cpu_share;
+  }
+  action act2_a {
+    lock cpu_core_s cpu_lock;
+  }
+}
+component der_c : base_c {
+  action act3_a {
+    share cpu_core_s cpu_share;
+  }
+}

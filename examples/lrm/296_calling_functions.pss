@@ -1,0 +1,40 @@
+// PSS v3.0 LRM — Example 296: Calling functions (page 387)
+package external_functions_pkg {
+  function bit[32] alloc_addr(bit[32] size);
+
+  function void transfer_mem(
+    bit[32] src, bit[32] dst, bit[32] size
+  );
+
+  buffer mem_segment_s {
+    rand bit[32]        size;
+    bit[32]             addr;
+
+    constraint size in [8..4096];
+
+    exec post_solve {
+      addr = alloc_addr(size);
+    }
+  }
+}
+component mem_xfer {
+  import external_functions_pkg::*;
+  action xfer_a {
+    input  mem_segment_s     in_buff;
+    output mem_segment_s    out_buff;
+
+    constraint in_buff.size == out_buff.size;
+
+    exec body {
+      transfer_mem(in_buff.addr, out_buff.addr, in_buff.size);
+    }
+  }
+}
+
+possible to declare an instance function in context of a component base type but provide a definition only in
+context of its subtypes, as long as no function call is done in context of a base type instance.
+Example 297 demonstrates the function call restrictions when a function is declared but not defined. It
+declares various functions in the global package or in a component, some of them restricted to a solve or
+target platform. Then various definitions are provided to these functions, some add a platform restriction
+not specified in the original declaration. Some of the function calls within the post_solve and body exec
+blocks are valid, some are invalid, according to these restrictions.

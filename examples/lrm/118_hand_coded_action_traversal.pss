@@ -1,0 +1,43 @@
+// PSS v3.0 LRM — Example 118: Hand-coded action traversal (page 198)
+component pss_top {
+    action A { };
+    action B { };
+    action C { };
+    action entry {
+        activity {
+            do A;
+        }
+    }
+    extend action entry {
+        activity {
+            do B;
+        }
+    }
+    extend action entry {
+        activity {
+            do C;
+        }
+    }
+}
+component pss_top {
+    action A { };
+    action B { };
+    action C { };
+    action entry {
+        activity {
+            schedule {
+                do A;
+                do B;
+                do C;
+            }
+        }
+    }
+}
+
+Activity paths declared in the base action may be referenced using the “super” prefix. The “super” prefix
+may be omitted when the reference is unambiguous, analogous to access rules for fields inherited from a
+base action.
+In Example 119, action base declares an activity that traverses action type A. Action ext1 inherits from
+base and replaces the activity declared in base with an activity that traverses action type B. Action ext2
+inherits from base and replaces the activity declared in base with an activity that first traverses the
+activity declared in base, then traverses action type C.

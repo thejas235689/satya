@@ -1,0 +1,27 @@
+// PSS v3.0 LRM — Example 86: Action handle array traversal (page 165)
+component pss_top {
+    action A { }
+    action entry {
+        A   a_arr[4];
+        A   a1, a2, a3, a4;
+        activity {
+            a_arr[0];
+            a1;
+        }
+    }
+}
+component pss_top {
+    action A { }
+    action entry {
+        rand bool traverse_arr;
+        A      a_arr[2];
+        activity {
+            if (traverse_arr) {
+                a_arr;
+            } else {
+                a_arr[0];
+                a_arr[1];
+            }
+        }
+    }
+}

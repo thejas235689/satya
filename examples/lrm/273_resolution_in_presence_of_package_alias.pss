@@ -1,0 +1,20 @@
+// PSS v3.0 LRM — Example 273: Resolution in presence of package alias (page 359)
+package P1 {
+  package P2 {
+    struct s {}
+  }
+}
+package P3 {
+  package P4 {
+    struct s {}
+  }
+}
+component pss_top {
+  import P1::*;
+  import P3::P4 as P2;
+  action test {
+    P2::s f;
+  }
+}
+
+19. Conditional code processing

@@ -1,0 +1,49 @@
+// PSS v3.0 LRM — Example 328: Example of tool output from the code_doc annotation (page 434)
+package std_pkg {
+annotation code_doc {
+string text;
+}
+function void zero_mem32(addr_handle_t base, int count) {
+repeat (i : count) {
+@code_doc {.text="Zero the target memory word" }
+write32(make_handle_from_handle(base, 4*i), 0);
+}
+}
+void zero_mem32(void *base, int count) {
+int i;
+for (i=0; i<count; i++) {
+// Zero the target memory word
+*(((volatile unsigned int *)base)+4*i) = 0;
+}
+package std_pkg {
+annotation doc {
+string text;
+}
+}
+
+user-defined realization of actions and of flow/resource objects specified in the form of target exec blocks—
+body, run_start, and run_end—and functions called from them. Foreign function calls, target-language
+code blocks, and built-in target operations, all need to be performed under a certain agent of execution
+available to the test in the runtime environment, or in short, an executor.
+An executor is an abstract notion that may correspond to different kinds of entities in different
+environments. For example:
+—
+An embedded processor core or HW thread in a bare-metal environment that executes code gener-
+ated by the PSS tool
+—
+A BFM instantiated as a master on an interconnect of the DUT that exposes transactional APIs to the
+PSS tool
+—
+A transactor, or testbench agent, connected to an I/O interface of the system that exposes transac-
+tional APIs, or higher-level stimulus sequences, to the PSS tool
+The PSS core library provides means to represent executors in the PSS description and to assign scenario
+entities to them. Executors are characterized by user-defined properties called traits, which serve to control
+the assignment of actions/objects to them. For example, the cluster of a CPU core could be represented as a
+trait attribute. Related executors are grouped together so that scenario entities can be assigned to a random
+instance out of a group. The selection of executors satisfies constraints on their trait attributes, if any are
+specified.
+In addition, executors can be used to customize the implementation of target functions for specific
+environments. Actions assigned to different executors can thereby employ different mappings of portable
+operations.
+The PSS built-in package executor_pkg defines types and functions related to the management of
+executors. In subsequent sections, except Syntax 127, the enclosing executor_pkg is omitted for brevity.

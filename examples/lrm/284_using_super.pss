@@ -1,0 +1,22 @@
+// PSS v3.0 LRM — Example 284: Using super (page 373)
+action A {
+  int a;
+  exec pre_solve {
+    a=1;
+  }
+  exec body {
+std_pkg::message(LOW,"Hello from A %d", a);
+  }
+}
+action A1 : A {
+  exec body {
+    super;
+std_pkg::message(LOW,"Hello from A1 %d", a);
+  }
+}
+action A2 : A {
+  exec body {
+std_pkg::message(LOW,"Hello from A2 %d", a);
+    super;
+  }
+}

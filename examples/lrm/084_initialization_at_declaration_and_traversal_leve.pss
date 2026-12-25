@@ -1,0 +1,27 @@
+// PSS v3.0 LRM — Example 84: -Initialization at declaration and traversal levels (page 164)
+a_h.a=3; a_h.b=2
+When the false branch of the if/else statement is evaluated (b==false):
+—
+a_h.a=1 ; a_h.b=1
+11.3.2 Action handle array traversal
+Arrays, possibly multidimensional, of action handles may be declared within an action. These action handle
+arrays may be traversed as a whole or traversed as individual elements. In the case of a multidimensional
+array, a sub-array may also be traversed as a whole.
+The semantics of traversing individual action handle array elements are the same as those of traversing
+individually-declared action handles.
+When traversing an array (including a sub-array of a multidimensional array) as a whole, an attribute
+initialization list or an inline constraint shall not be specified.
+Example 85 below shows traversing an individual action handle array element and one action handle. The
+semantics of both action traversal statements are the same.
+action A {rand bit knob ; bit a, b;}
+action test {
+    rand bool b;
+    A a_h {.a=1, .b=2};
+    activity {
+        if (b) {
+            a_h {.a=3} with {knob == 0};
+        } else {
+            a_h {.b=1} with {knob == 1};
+        }
+    }
+}

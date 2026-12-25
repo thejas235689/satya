@@ -1,0 +1,12 @@
+// PSS v3.0 LRM — Example 44: Expressions with integer and floating-point operands (page 123)
+import std_pkg::*;
+component pss_top {
+  exec init_up {
+    bit[2] x = 3;
+    bit[2] y = 2;
+    bit[32] z = 10;
+    float64 f = 10;
+    print("x + y + z = %d\n", x + y + z); // prints 15
+    print("x + y + f = %f\n", x + y + f); // prints 11
+  }
+}

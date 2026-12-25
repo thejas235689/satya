@@ -1,0 +1,28 @@
+// PSS v3.0 LRM — Example 154: Use of default value constraints (page 232)
+struct my_struct {
+  rand int in [0..3] attr1;
+  constraint default attr1 == 0; // (1)
+
+  rand int in [0..3] attr2;
+  constraint attr1 < attr2; // (2)
+};
+action my_action {
+  rand my_struct s1;
+
+  rand my_struct s2;
+  constraint default s2.attr1 == 2; // (3)
+
+  rand my_struct s3;
+  constraint default disable s3.attr1; // (4)
+  constraint s3.attr1 > 0; // (5)
+};
+
+When randomizing my_action, s1.attr1 is resolved to 0 because of constraint (1), and s1.attr2 is
+randomized in the domain 1..3 because of constraint (2). s2.attr1 is resolved to 2, because constraint
+(3) overrides constraint (1), and s2.attr2 is resolved to 3 because of constraint (2). Within s3, constraint
+(1) was disabled by (4), and has no effect. Due to constraints (2) and (5), s3.attr1 is randomized in the
+domain 1..2 and s3.attr2 in the domain 2..3 such that s3.attr1 is less than s3.attr2.
+In Example 155 below, two attributes of my_action have default value constraints. If
+my_derived_action is randomized, attr1 is resolved to 0, because default constraint (1) is disabled
+(3) and a different constraint is in effect (4). However, there is no consistent assignment to attr2, because
+both default constraint (2) and the regular constraint (5) are in effect and conflicting.

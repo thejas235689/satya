@@ -1,0 +1,37 @@
+// PSS v3.0 LRM — Example 319: Test-realization concurrency (page 418)
+component dma_c {
+  ref reg_c<bit>   done;
+  channel_c<int> irq;
+  action DoDma {
+    exec body {
+      // ...setup transfer
+      // wait for completion interrupt
+      irq.get();
+    }
+  }
+  action DoPoll {
+    exec body {
+      // Expect this loop to continue running
+      while (comp.done.read_val() == 0) {
+          yield;
+      }
+    }
+  }
+  action DmaXferAndPoll {
+    activity {
+      parallel {
+        do DoDma;
+        do DoPoll;
+      }
+    }
+  }
+}
+
+PSS tests may need to be realized in different ways in different flows:
+—
+by directly exercising separately-existing environment APIs via procedural linking/binding;
+—
+by generating code once for a given model, corresponding to entity types, and using it to execute sce-
+narios; or
+—
+by generating dedicated target code for a given scenario instance.

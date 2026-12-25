@@ -1,0 +1,47 @@
+// PSS v3.0 LRM — Example 83: Compound action traversal (page 163)
+  action mem2mem_chain {
+    activity {
+      do mem_c::load_buff;
+      repeat (10) {
+        select {
+          xfer: do dma_c::mem2mem_xfer;
+          cpy:  do cpu_c::memcpy;
+        }
+      }
+    }
+  }
+  action my_test {
+    activity {
+      do mem2mem_chain with { xfer.size > 10; };
+    }
+  }
+action A {
+  rand bit[4]   f1;
+constraint f1 > 3;
+}
+action B {
+  A a1, a2;
+
+  activity {
+    a1;
+    a2 with {
+      f1 < 10;
+    };
+  }
+}
+action C {
+  action bit[4] max;
+  B b1;
+
+  activity {
+    max;
+    b1 with {
+      a1.f1 <= max;
+    };
+  }
+}
+
+An initializer list can optionally be associated with an action-handle declaration, an action-traversal
+statement, or both. When both are supplied, the initialization statements from the list associated with the
+action-handle declaration are evaluated first, followed by the initialization statements from the list
+associated with the action traversal.

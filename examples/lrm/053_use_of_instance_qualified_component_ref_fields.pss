@@ -1,0 +1,24 @@
+// PSS v3.0 LRM — Example 53: Use of instance-qualified component ref fields (page 133)
+component C {
+  action A { }
+}
+component D : C{
+  action B { }
+}
+component F {
+  C c1;
+  ref E e1;
+}
+component E {
+  instance ref D  d1;
+  instance ref C  c1;
+  instance ref F f1;
+  instance list<ref D> d_l;
+           ref C  c2;
+  action E_a {
+    activity {
+      do C::A;
+      do D::B;
+    }
+  }
+}

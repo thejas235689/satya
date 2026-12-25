@@ -1,0 +1,28 @@
+// PSS v3.0 LRM — Example 324: File operations (page 429)
+import std_pkg::*;
+struct my_struct {
+   int value;
+   string name;
+}
+solve function void write_my_struct_list_using_file_handle
+                       (string file_name, list<my_struct> s_list)
+{
+   file_handle_t f = file_open(file_name, TRUNCATE);
+   foreach (s: s_list) {
+      file_write(f, "%d %s\n", s.value, s.name);
+   }
+   file_close(f);
+}
+solve function void write_my_struct_list_using_string_list
+                       (string file_name, list<my_struct> s_list)
+{
+   list<string> lines;
+   foreach (s: s_list) {
+      lines.push_back(format("%d %s", s.value, s.name));
+   }
+   file_write_lines(file_name, lines, TRUNCATE);
+}
+package std_pkg {
+   function void error(string format_str, type... args);
+   function void fatal(int status, string format_str, type... args);
+}

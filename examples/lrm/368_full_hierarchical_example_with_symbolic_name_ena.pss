@@ -1,0 +1,44 @@
+// PSS v3.0 LRM — Example 368: Full hierarchical example with symbolic name enable (page 506)
+static const int NUM_REG_C = 3;
+static const int NUM_ENG   = 2;
+struct R1_s : packed_s<> { bit[32] fld; }
+pure component dma_reg_group_c : reg_group_c {
+reg_c<R1_s, READWRITE, 32> reg_a;
+reg_c<R1_s, READWRITE, 32> reg_b;
+reg_c<R1_s, READWRITE, 32> reg_c[NUM_REG_C];
+solve pure function string get_mnemonic_of_instance(string name) {
+if (name == "reg_a") { return "DMA_REG_A"; }
+if (name == "reg_b") { return "DMA_REG_B"; }
+}
+solve pure function string get_mnemonic_of_instance_array(string name,
+int index) {
+if (name == "reg_c") { return format("DMA_REG_C[%d]",
+index % NUM_REG_C); }
+}
+}
+pure component subsys_reg_group_c : reg_group_c {
+dma_reg_group_c eng[NUM_ENG];
+solve pure function string get_mnemonic_of_instance(string name) {
+// No non-array children in this group
+}
+solve pure function string get_mnemonic_of_instance_array(string name,
+int index) {
+if (name == "eng") {
+if ((index % 2) == 0) { return "DMA0_"; }
+if ((index % 2) == 1) { return "DMA1_"; }
+}
+}
+}
+extend component pss_top {
+subsys_reg_group_c         subsys_regs;
+transparent_addr_space_c<> mem;
+exec init_down {
+transparent_addr_region_s<> mmio;
+addr_handle_t h;
+mmio.size = 0x80000;
+mmio.addr = 0xA0000000;
+h = mem.add_nonallocatable_region(mmio);
+subsys_regs.set_handle(h);
+subsys_regs.set_mnemonic("");           // no root prefix
+use_symbolic_reg_names(subsys_regs, true);
+}

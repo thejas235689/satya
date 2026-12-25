@@ -1,0 +1,30 @@
+// PSS v3.0 LRM — Example 355: Customization of addr_value() (page 488)
+component addr_window_exec_c : executor_c<> {
+  bit[64] window_base   = 0x80000000;
+  bit[64] window_size   = 0x1000;
+  bit[64] window_offset = 0x80000000;
+  function bit[64] addr_value(addr_handle_t hndl,
+const mem_access_desc_s mem_access_desc = {}) {
+    bit[64] addr = super.addr_value(hndl);
+    if (addr >= window_base && addr < (window_base+window_size)) {
+        addr = (addr-window_offset)+0x1000;
+    }
+    return addr;
+  }
+}
+component subsystem_c {
+  addr_window_exec_c exec1;
+  addr_window_exec_c exec2;
+  exec init_down {
+    exec1.window_base   = 0x8000_0000;
+    exec1.window_offset = 0x8000_0000;
+    exec2.window_base   = 0x8000_1000;
+    exec2.window_offset = 0x8000_1000;
+  }
+}
+
+Example 356 shows overriding addr_value() to perform address translation using attributes in
+mem_access_desc_s. The executor calls the base implementation to obtain a physical address, and
+conditionally translates it based on the privilege field. The PSS tool propagates mem_access_desc_s
+from write32() to addr_value(), and uses the returned address for the access, avoiding the need to
+override individual read/write functions.

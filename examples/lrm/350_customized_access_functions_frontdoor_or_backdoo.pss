@@ -1,0 +1,38 @@
+// PSS v3.0 LRM — Example 350: Customized access functions (frontdoor or backdoor) (page 482)
+import addr_reg_pkg::*;
+extend struct mem_access_desc_s {
+  rand bool frontdoor;
+  constraint default frontdoor == true;
+}
+import target function void tb_hdl_deposit(string path, bit[64] index,
+bit[32] data);
+component sv_executor_c : executor_base_c {
+  target function void write64(addr_handle_t hndl, bit[64] data,
+const mem_access_desc_s mem_access = {}) {
+    if (mem_access.frontdoor)
+      addr_reg_pkg::write64(hndl, data);
+    else {
+tb_hdl_deposit("top.system.memory_subsystem.mem", addr_value(hndl),
+data);
+  }
+}
+component pss_top {
+  action write_a {
+    rand mem_access_desc_s frontdoor_access;
+    rand transparent_addr_claim_s<trait_s> claim;
+    constraint claim.size in [8, 16];
+    constraint claim.alignment == 4;
+    constraint default disable frontdoor_access.frontdoor ;
+    constraint frontdoor_access.frontdoor == false;
+    rand bit[64] data;
+    addr_handle_t hndl;
+    exec pre_body {
+      hndl = make_handle_from_claim(claim);
+    }
+    exec body {
+      write64(hndl, data, frontdoor_access);
+    }
+  }
+}
+
+Syntax 155—Primitive read operations for byte addressable spaces

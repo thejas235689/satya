@@ -1,0 +1,32 @@
+// PSS v3.0 LRM — Example 186: Pre_solve/post_solve (page 260)
+function bit[6] get_init_val();
+function bit[6] get_exp_val(bit[6] stim_val);
+struct S1 {
+bit[6] init_val;
+rand bit[6] rand_val;
+bit[6] exp_val;
+exec pre_solve {
+init_val = get_init_val();
+}
+constraint rand_val_c {
+rand_val <= init_val+10;
+}
+exec post_solve {
+exp_val = get_exp_val(rand_val);
+}
+}
+struct S2 {
+bit[6] init_val;
+rand bit[6] rand_val;
+bit[6] exp_val;
+rand S1 s1_1, s1_2;
+exec pre_solve {
+init_val = get_init_val();
+}
+constraint rand_val_c {
+rand_val > init_val;
+}
+exec post_solve {
+exp_val = get_exp_val(rand_val);
+}
+}

@@ -1,0 +1,37 @@
+// PSS v3.0 LRM — Example 15: Array declarations (page 80)
+int my_int_arr1[20];
+ // Square array declaration syntax
+array<int,20> my_int_arr2;
+ // Template array declaration syntax
+// Single-dimensional array
+int my_int_arr1[20];
+// Square array declaration syntax
+array<int,20> my_int_arr2;
+// Template array declaration syntax
+// Two-dimensional array
+int my_2d_int_arr1[3][4];
+// Square array declaration syntax
+array<array<int,4>,3> my_2d_int_arr2; // Template array declaration syntax
+
+Set membership operator in
+The set membership operator can be applied to an array to check whether a specific element is currently
+within the array. It evaluates to true if the element specified on the left of the operator exists in the array
+collection on the right of the operator. The type of the element shall be the same as the array’s element data
+type. See 8.5.9 for more information on the set membership operator.
+foreach statement
+The foreach statement can be applied to an array to iterate over the array elements within an activity, a
+constraint or native exec code. See 11.4.3, 13.1.8, and 20.7.8, respectively, for more information on the
+foreach statements in these contexts.
+7.9.2.2 Array methods
+The following methods are defined for arrays:
+pure function int size();
+Returns the number of elements in the array. Since arrays have fixed sizes, the returned value is considered a
+constant expression. This function can also be used with arrays of modeling elements.
+pure function <data_type> sum();
+Returns the sum of all elements currently stored in the array. This function can only be used on arrays of a
+numeric data type (int, bit, or floating-point type). The method can be used in a constraint to constrain an
+array of random int or bit elements to have a sum of a certain value.
+The return type of this function is dependent on the type of the data element:
+pure function string join(string connector);
+This method only applies to arrays of strings. It concatenates the strings from the array using connector as
+the connector between them and returns the resulting string.

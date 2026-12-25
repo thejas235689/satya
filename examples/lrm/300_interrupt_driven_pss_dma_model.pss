@@ -1,0 +1,38 @@
+// PSS v3.0 LRM — Example 300: Interrupt-driven PSS DMA model (page 396)
+import sync_pkg::*;
+import executor_pkg::*;
+// Hands the environment a handle naming the executor PSS is running on
+import target function void irq_register(chandle ctxt);
+// Environment APIs on the target platform
+import target function void    dma_program(bit[8] chan, bit[64] src,
+                                           bit[64] dst, bit[32] len);
+import target function void    dma_start(bit[8] chan);
+import target function bit[32] dma_ack_irq(bit[8] chan);
+// read and clear
+component dma_c {
+static const int NCHAN = 4;
+// One rendezvous per hardware channel, so concurrent transfers
+// don't race for each other's completions
+channel_c<bit[32]> completion[NCHAN];
+// What the C handler calls back into. Runs in interrupt context,
+// so it uses try_put: a full channel must not become a
+// hung handler.
+action xfer_a {
+rand bit[8]  chan;
+rand bit[64] src;
+rand bit[64] dst;
+rand bit[32] len;
+constraint chan < NCHAN;
+exec body {
+dma_program(chan, src, dst, len);
+dma_start(chan);
+// Blocks here. No polling loop, no yield, no
+// status register read -- the handler will deliver the
+// status when the DMA finishes.
+bit[32] status = comp.completion[chan].get();
+if (status != 0) {
+error("DMA channel %d completed with status %d", chan, status);
+}
+}
+}
+}

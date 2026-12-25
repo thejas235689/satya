@@ -1,0 +1,24 @@
+// PSS v3.0 LRM — Example 45: Type propagation with set membership operator (page 124)
+import std_pkg::*;
+component pss_top {
+    exec init_up {
+        bit[2] x=3, y=2;
+        list<int> my_list = {4,5,6};
+        if ((x + y) in my_list)
+ // the condition holds
+            print("(x + y) is in the list\n");
+        else
+            print("(x + y) is not in the list\n");
+        int[3] a=1, b=3, c=-4, d=2;
+        if ((x + y) in [a+b..c+d])  // the condition holds
+            print("(x + y) is in the range\n");
+        else
+            print("(x + y) is not in the range\n");
+    }
+}
+
+9. Modeling element types
+PSS enables the creation of portable, reusable verification scenarios across simulation, emulation, and
+hardware platforms. At the heart of PSS are its modeling elements—the fundamental constructs used to
+describe both the structure and behavior of stimulus models:
+—
