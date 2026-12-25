@@ -13,6 +13,26 @@ approximated.
 
 ---
 
+## 0.89.0 — 2026-12-25
+
+Target the PSS 3.1 standard
+
+The source and docs said "PSS v3.0 subset" while the code has cited 3.1 clauses
+for some time — the lexer's reserved-word table is PSS 3.1 Annex B, and the
+parser's comments name 3.1 section numbers. The version claims were stale.
+
+Corrected: `src/ast.rs`, `src/lexer.rs`, `src/parser.rs` doc comments,
+`NOTICE.md`, `README.md`, `tests/integration.rs` and `docs/SEMANTICS.md`.
+
+**One claim deliberately left as 3.0:** `docs/LRM-EXAMPLES.md` records that the
+197 LRM examples were extracted from the *Portable Test and Stimulus Standard
+3.0* PDF (485 pp., August 2024). That is a fact about which document was
+parsed, not a claim about the target standard, so it stays — and the README line
+for `examples/lrm/` matches it. Changing it would have made the docs claim the
+examples came from a document they did not.
+
+**Verification:** 171 tests; proof unchanged.
+
 ## 0.88.0 — 2026-12-14
 
 D3 fixed: a struct's constraints now reach the action that uses it

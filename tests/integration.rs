@@ -193,7 +193,7 @@ fn unknown_backend_is_rejected() {
 }
 
 // ---------------------------------------------------------------------------
-// LRM-conformance tests (PSS v3.0 grammar, Annex B)
+// LRM-conformance tests (PSS v3.1 grammar, Annex B)
 // ---------------------------------------------------------------------------
 
 const LRM_GRAMMAR: &str = r#"
@@ -522,7 +522,7 @@ component C {{
 }
 
 // ---------------------------------------------------------------------------
-// Constructs found by running the PSS v3.0 LRM's own examples.
+// Constructs found by running the PSS v3.1 LRM's own examples.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -3056,7 +3056,7 @@ fn a_scenario_json_is_not_accepted_as_a_model() {
 
 #[test]
 fn a_dynamic_constraint_is_parsed_and_enforced() {
-    // PSS 3.0 `dynamic constraint NAME { ... }` — found by running the LRM's
+    // PSS 3.1 `dynamic constraint NAME { ... }` — found by running the LRM's
     // Example 221, where the parser read `dynamic` as a type and `constraint`
     // as a field name. The run-time add/remove is not modelled; the body is
     // enforced like a static constraint.

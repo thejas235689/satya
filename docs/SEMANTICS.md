@@ -226,7 +226,7 @@ they are natural things to reach for and are harmless when unused:
 
 | Construct | Status |
 |---|---|
-| `constraint solve a before b;` | **Not PSS.** ✔ accepted and used to order assignment. `solve … before …` is a SystemVerilog constraint directive; PSS 3.0 has no such construct (its 16.1.8 is *forall constraints*). A conforming PSS model will never contain it. Earlier revisions of this document cited it as "16.1.8", which was wrong on both counts. |
+| `constraint solve a before b;` | **Not PSS.** ✔ accepted and used to order assignment. `solve … before …` is a SystemVerilog constraint directive; PSS 3.1 has no such construct (its 16.1.8 is *forall constraints*). A conforming PSS model will never contain it. Earlier revisions of this document cited it as "16.1.8", which was wrong on both counts. |
 | `<expr> dist { item := w, … }` | **Not PSS.** ✔ accepted, and the weights are honoured (a 1:2 split produced 2:4 over six seeds). The standard's distribution directive is `dist <expr> in [ dist_list ]` (16.1.9); the brace spelling is SystemVerilog's. Satya accepts both because the shared `pss-corpus` uses the brace form — see [`CORPUS.md`](CORPUS.md). |
 
 ## 4. How this is checked

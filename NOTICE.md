@@ -35,7 +35,7 @@ imply any affiliation or endorsement.
 
 ## Relationship to the standard
 
-*Portable Test and Stimulus Standard 3.0* is published by Accellera Systems
+*Portable Test and Stimulus Standard 3.1* is published by Accellera Systems
 Initiative. The standard's own examples were used to test this implementation
 (see [`docs/LRM-EXAMPLES.md`](docs/LRM-EXAMPLES.md)); those examples remain the
 property of their authors.

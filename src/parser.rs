@@ -1,4 +1,4 @@
-//! Recursive-descent parser for the PSS v3.0 subset understood by Satya.
+//! Recursive-descent parser for the PSS v3.1 subset understood by Satya.
 //!
 //! The parser is deliberately forgiving: constructs outside the modelled
 //! subset (raw `exec` bodies, `compile if`, covergroups, functions) are

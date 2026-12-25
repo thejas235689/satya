@@ -1,4 +1,4 @@
-//! Hand-written lexer for the PSS v3.0 subset understood by this engine.
+//! Hand-written lexer for the PSS v3.1 subset understood by this engine.
 //!
 //! Keywords are *not* distinguished from identifiers here; the parser matches
 //! on the identifier text. This keeps the lexer small and makes it easy to

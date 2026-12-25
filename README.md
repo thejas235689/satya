@@ -138,7 +138,7 @@ Options
   --top-sequence <name>    Class name for the UVM top sequence
 ```
 
-A model is either a `.pss` file (PSS v3.0 subset), a `.json` file using the
+A model is either a `.pss` file (PSS v3.1 subset), a `.json` file using the
 schema below, or a `.psf` project file listing `-pss` entries. Several model
 files may be given at once and are compiled together:
 
@@ -196,7 +196,7 @@ reference mode — plus the pre-/post-silicon bridge.
 
 See [`docs/DESIGN.md`](docs/DESIGN.md) for the detailed design,
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) for the verification report
-(checked against the PSS v3.0 standard and the DVCon 2025 workshop examples) and
+(checked against the PSS v3.1 standard and the DVCon 2025 workshop examples) and
 [`docs/LRM-EXAMPLES.md`](docs/LRM-EXAMPLES.md) for the conformance run over
 every code example in the standard itself, and
 [`docs/OPENTITAN.md`](docs/OPENTITAN.md) for modelling a real IP (OpenTitan's
@@ -214,7 +214,7 @@ shared community [PSS corpus](https://github.com/psstools/pss-corpus).
 
 ## The PSS subset
 
-Satya parses a substantial, pragmatic subset of PSS v3.0. Constructs it
+Satya parses a substantial, pragmatic subset of PSS v3.1. Constructs it
 understands:
 
 * `package` / `import` (`pkg::*`) — parsed, but `import` does not currently

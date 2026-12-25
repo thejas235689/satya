@@ -1,4 +1,4 @@
-//! Abstract syntax tree for the PSS v3.0 subset understood by Satya.
+//! Abstract syntax tree for the PSS v3.1 subset understood by Satya.
 //!
 //! The AST is intentionally faithful to the surface syntax (names, not resolved
 //! symbols). Name resolution and semantic checks happen during IR lowering.
