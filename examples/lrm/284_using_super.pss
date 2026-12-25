@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 284: Using super (page 373)
+// PSS v3.1 LRM — Example 284: Using super (page 373)
 action A {
   int a;
   exec pre_solve {

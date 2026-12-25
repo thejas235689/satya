@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 350: Customized access functions (frontdoor or backdoor) (page 482)
+// PSS v3.1 LRM — Example 350: Customized access functions (frontdoor or backdoor) (page 482)
 import addr_reg_pkg::*;
 extend struct mem_access_desc_s {
   rand bool frontdoor;

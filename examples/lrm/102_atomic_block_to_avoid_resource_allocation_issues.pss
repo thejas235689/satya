@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 102: Atomic block to avoid resource allocation issues (page 185)
+// PSS v3.1 LRM — Example 102: Atomic block to avoid resource allocation issues (page 185)
 resource core_r {}
 pool [4] core_r core_pool;
 action A {}

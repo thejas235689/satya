@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract every code example from the PSS v3.0 LRM into individual .pss files.
+"""Extract every code example from the PSS v3.1 LRM into individual .pss files.
 
 The LRM lists 317 examples. Each begins with a line `Example N—Title` followed
 by a code body (often spanning page breaks, which insert running headers and
@@ -268,7 +268,7 @@ def main():
 
         name = "%03d_%s.pss" % (num, slug(title))
         with open(os.path.join(OUT, name), "w") as fh:
-            fh.write("// PSS v3.0 LRM — Example %d: %s (page %d)\n" % (num, title, page_of_line[i]))
+            fh.write("// PSS v3.1 LRM — Example %d: %s (page %d)\n" % (num, title, page_of_line[i]))
             fh.write(text + "\n")
 
         manifest.append({

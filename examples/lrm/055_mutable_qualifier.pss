@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 55: Mutable qualifier (page 136)
+// PSS v3.1 LRM — Example 55: Mutable qualifier (page 136)
 component my_comp_c {
 string name;
 action A_a {

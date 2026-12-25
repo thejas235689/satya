@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 281: Init_down and init_up exec blocks (page 370)
+// PSS v3.1 LRM — Example 281: Init_down and init_up exec blocks (page 370)
 component C {
     exec init_down {
     }

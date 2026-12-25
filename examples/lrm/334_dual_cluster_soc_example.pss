@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 334: Dual-cluster SOC example (page 447)
+// PSS v3.1 LRM — Example 334: Dual-cluster SOC example (page 447)
 // Uart executor trait
 struct uart_xtor_trait_s : executor_trait_s {
   rand int id;

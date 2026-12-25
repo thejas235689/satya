@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 332: Use of resource objects as executor claims (page 442)
+// PSS v3.1 LRM — Example 332: Use of resource objects as executor claims (page 442)
 struct my_core_trait_s : executor_trait_s {
    rand int in [0..7] core_id;
 };

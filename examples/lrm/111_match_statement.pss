@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 111: Match statement (page 193)
+// PSS v3.1 LRM — Example 111: Match statement (page 193)
 action my_test {
   rand security_data in_security_data;
   my_action1 action1;

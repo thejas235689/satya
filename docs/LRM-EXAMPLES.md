@@ -44,10 +44,10 @@ Ex354's `unexpected 'Figure'` is an extraction artefact (a figure caption swept
 in), not a parser failure — it should be classified `damaged`.
 
 **Figures from the previous revision of the standard.** The set was previously
-extracted from PSS 3.0: 188 examples, 153 models, **153/153 parsed (100%)**.
+extracted from the previous revision: 188 examples, 153 models, **153/153 parsed (100%)**.
 Re-extracting from 3.1 produced 213 examples and exposed the six failures above
-— they cluster in inheritance, executors and function delegation, which the 3.0
-examples did not exercise. A conformance figure is only as good as the document
+— they cluster in inheritance, executors and function delegation, which the
+previous set did not exercise. A conformance figure is only as good as the document
 it was taken from.
 
 Two bugs in the extractor made the earlier figures untrustworthy, and both are
@@ -104,7 +104,7 @@ python3 tools/lrm_examples.py ./target/release/satya
 | …of the parsed models, those containing an `activity {` | 78 |
 | …and those that schedule ≥ 1 step | **44** |
 
-*Re-extracted from PSS 3.1. The previous table, from the 3.0 document, read
+*Re-extracted from PSS 3.1. The previous table, from the earlier document, read
 197 / 37 / 160 / 157 (98.1%) / 121 (75.6%) / 73 / 55.*
 
 **Reading the two parse figures.** Satya's parser is deliberately lenient — it

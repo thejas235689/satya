@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 283: Inheritance and shadowing (page 372)
+// PSS v3.1 LRM — Example 283: Inheritance and shadowing (page 372)
 action A {
   int a;
   exec pre_solve {

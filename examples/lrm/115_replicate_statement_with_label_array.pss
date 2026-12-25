@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 115: Replicate statement with label array (page 196)
+// PSS v3.1 LRM — Example 115: Replicate statement with label array (page 196)
 action my_compound {
   rand int in [2..4] count;
   activity {

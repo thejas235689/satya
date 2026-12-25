@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 272: Resolution of enum item references (page 358)
+// PSS v3.1 LRM — Example 272: Resolution of enum item references (page 358)
 package a_pkg {
   struct S1 { }
 }

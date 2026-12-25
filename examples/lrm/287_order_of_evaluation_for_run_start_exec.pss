@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 287: Order of evaluation for run_start exec (page 377)
+// PSS v3.1 LRM — Example 287: Order of evaluation for run_start exec (page 377)
 component A_executor_c : executor_c<> {
 exec run_start { ... }
 }

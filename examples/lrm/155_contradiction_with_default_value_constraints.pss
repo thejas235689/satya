@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 155: Contradiction with default value constraints (page 233)
+// PSS v3.1 LRM — Example 155: Contradiction with default value constraints (page 233)
 action my_action {
   rand int attr1;
   constraint default attr1 == -1; // (1)

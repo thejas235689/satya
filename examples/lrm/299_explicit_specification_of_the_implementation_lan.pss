@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 299: Explicit specification of the implementation language (page 394)
+// PSS v3.1 LRM — Example 299: Explicit specification of the implementation language (page 394)
 package known_c_functions {
 import C function generic_functions::compute_expected_value;
 }

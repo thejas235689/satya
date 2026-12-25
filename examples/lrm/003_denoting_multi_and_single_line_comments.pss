@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 3: Denoting multi- and single-line comments (page 52)
+// PSS v3.1 LRM — Example 3: Denoting multi- and single-line comments (page 52)
 enum op_mode_e {rx,tx,copy};
 component transactor {
   list <op_mode_e> op_mode_l;

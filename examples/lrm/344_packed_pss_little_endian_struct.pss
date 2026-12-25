@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 344: Packed PSS little-endian struct (page 471)
+// PSS v3.1 LRM — Example 344: Packed PSS little-endian struct (page 471)
 enum endianness_e {LITTLE_ENDIAN, BIG_ENDIAN};
 struct packed_s <endianness_e e = LITTLE_ENDIAN> {};
 struct my_packed_struct : packed_s<LITTLE_ENDIAN> {

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 346: Make_handle_from_claim example (page 475)
+// PSS v3.1 LRM — Example 346: Make_handle_from_claim example (page 475)
 function addr_handle_t make_handle_from_claim
 (addr_claim_base_s claim, bit[64] offset = 0, bool sub = false);
 action my_action {

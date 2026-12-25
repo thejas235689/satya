@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 26: Use of reference field and null value (page 96)
+// PSS v3.1 LRM — Example 26: Use of reference field and null value (page 96)
 import std_pkg::*;
 component my_comp {
    ref my_comp close_sibling;

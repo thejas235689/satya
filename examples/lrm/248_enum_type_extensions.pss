@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 248: Enum type extensions (page 338)
+// PSS v3.1 LRM — Example 248: Enum type extensions (page 338)
 package mem_defs_pkg { // reusable definitions
 enum mem_block_tag_e {}; // initially empty
 buffer mem_buff_s {

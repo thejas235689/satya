@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 125: Bind statement (page 205)
+// PSS v3.1 LRM — Example 125: Bind statement (page 205)
 action simply delegates the object reference to the sub-action.
 In the case of a buffer object input to the compound action, the action that produces the buffer object shall
 complete before the activity of the compound action begins, regardless of where within the activity the sub-

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 37: Contextual typing in enum_item resolution (page 108)
+// PSS v3.1 LRM — Example 37: Contextual typing in enum_item resolution (page 108)
 component my_ip_c {
  struct my_struct { rand int a; };
  action my_op {

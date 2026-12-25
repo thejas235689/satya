@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 124: Hierarchical references and named sub-activities (page 203)
+// PSS v3.1 LRM — Example 124: Hierarchical references and named sub-activities (page 203)
 action A { rand int x; };
 action B {
   A a;

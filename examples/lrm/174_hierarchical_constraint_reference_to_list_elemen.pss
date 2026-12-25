@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 174: Hierarchical constraint reference to list element (page 247)
+// PSS v3.1 LRM — Example 174: Hierarchical constraint reference to list element (page 247)
 action A {
     rand bit[4]   a;
   }

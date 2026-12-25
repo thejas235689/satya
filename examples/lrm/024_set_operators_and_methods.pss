@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 24: Set operators and methods (page 93)
+// PSS v3.1 LRM — Example 24: Set operators and methods (page 93)
 component pss_top {
   set <string> foo_set1, foo_set2;
   list<string> foo_list1;

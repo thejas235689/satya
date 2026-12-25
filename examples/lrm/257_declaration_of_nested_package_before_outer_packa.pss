@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 257: Declaration of nested package before outer package (page 348)
+// PSS v3.1 LRM — Example 257: Declaration of nested package before outer package (page 348)
 package my_lib {
 package impl {
 struct internal_impl_s {}

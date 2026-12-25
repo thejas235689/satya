@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 22: Map operators and methods (page 90)
+// PSS v3.1 LRM — Example 22: Map operators and methods (page 90)
 component pss_top {
   map<string, bit[16]> foo_map1, foo_map2;
   list<bit[16]>        foo_list1;

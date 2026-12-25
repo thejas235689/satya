@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 147: Forall constraint (page 227)
+// PSS v3.1 LRM — Example 147: Forall constraint (page 227)
 action A {
   rand int in [0..9] x;
 };

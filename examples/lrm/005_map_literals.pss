@@ -1,2 +1,2 @@
-// PSS v3.0 LRM — Example 5: Map literals (page 54)
+// PSS v3.1 LRM — Example 5: Map literals (page 54)
 {.a=1,.b=2,.c=0,.d=0}. Consequently, the constraint s1==s2 holds.

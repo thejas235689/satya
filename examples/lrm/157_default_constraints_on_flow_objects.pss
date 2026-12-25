@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 157: Default constraints on flow objects (page 235)
+// PSS v3.1 LRM — Example 157: Default constraints on flow objects (page 235)
 component my_comp {
 buffer my_buff {
 rand int x, y;

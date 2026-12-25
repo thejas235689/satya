@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 217: Concat vs sequence scenarios. Simple case (page 299)
+// PSS v3.1 LRM — Example 217: Concat vs sequence scenarios. Simple case (page 299)
 level scenarios have the only realization {write, read}.
 Figure 28—Action trace with two consecutive actions
 In the action trace shown in Figure 29, the attempt of the cover statement c1 with the checkpoint t1 has a

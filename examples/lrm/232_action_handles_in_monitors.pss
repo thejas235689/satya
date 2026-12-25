@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 232: Action handles in monitors (page 319)
+// PSS v3.1 LRM — Example 232: Action handles in monitors (page 319)
 action read {
   rand bit [32] addr;
 }

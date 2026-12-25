@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 180: Value selection of multiple traversals (page 254)
+// PSS v3.1 LRM — Example 180: Value selection of multiple traversals (page 254)
 action A {
   rand bit[4] x;
 }

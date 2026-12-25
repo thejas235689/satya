@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 331: Definition and use of executor trait (page 440)
+// PSS v3.1 LRM — Example 331: Definition and use of executor trait (page 440)
 struct my_core_trait_s : executor_trait_s {
    rand int in [0..1] cluster_id;
 };

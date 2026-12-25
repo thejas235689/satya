@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 339: Overlapping shared claims (page 460)
+// PSS v3.1 LRM — Example 339: Overlapping shared claims (page 460)
 component pss_top {
   action share_addr_a {
     rand transparent_addr_claim_s<trait_s>  addr_claim;

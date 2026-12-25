@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 343: Address space group (page 469)
+// PSS v3.1 LRM — Example 343: Address space group (page 469)
 package ip_a_pkg {
   import addr_reg_pkg::*;
   struct trait_ip_a_s : addr_trait_s {

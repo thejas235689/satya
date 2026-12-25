@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 249: Template type extension (page 340)
+// PSS v3.1 LRM — Example 249: Template type extension (page 340)
   rand int attr;
   constraint attr >= LB && attr <= UB;
 }

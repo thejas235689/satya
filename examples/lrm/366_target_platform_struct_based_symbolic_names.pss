@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 366: Target platform struct-based symbolic names (page 504)
+// PSS v3.1 LRM — Example 366: Target platform struct-based symbolic names (page 504)
 pure component dma_reg_group_c : reg_group_c {
 reg_c<R1_s, READWRITE, 32> reg_a;
 reg_c<R1_s, READWRITE, 32> reg_b;

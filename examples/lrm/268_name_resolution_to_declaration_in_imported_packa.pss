@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 268: Name resolution to declaration in imported package in encapsulating package (page 356)
+// PSS v3.1 LRM — Example 268: Name resolution to declaration in imported package in encapsulating package (page 356)
 package P1 {
  struct s {};
 };

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 184: Sub-activity traversal (page 257)
+// PSS v3.1 LRM — Example 184: Sub-activity traversal (page 257)
 component top {
 action A {
 rand bit[4] val;

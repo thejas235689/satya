@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 28: Overlap of possible enum values (page 98)
+// PSS v3.1 LRM — Example 28: Overlap of possible enum values (page 98)
 import std_pkg::*;
 enum config_modes_e {UNKNOWN, MODE_A=10, MODE_B=20};
 enum foo_e {A=10, B, C};

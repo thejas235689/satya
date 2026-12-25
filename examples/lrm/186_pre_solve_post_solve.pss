@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 186: Pre_solve/post_solve (page 260)
+// PSS v3.1 LRM — Example 186: Pre_solve/post_solve (page 260)
 function bit[6] get_init_val();
 function bit[6] get_exp_val(bit[6] stim_val);
 struct S1 {

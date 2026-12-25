@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 324: File operations (page 429)
+// PSS v3.1 LRM — Example 324: File operations (page 429)
 import std_pkg::*;
 struct my_struct {
    int value;

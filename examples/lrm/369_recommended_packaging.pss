@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 369: Recommended packaging (page 508)
+// PSS v3.1 LRM — Example 369: Recommended packaging (page 508)
 // In my_IP_regs.pss
 package my_IP_regs {
    import addr_reg_pkg::*;

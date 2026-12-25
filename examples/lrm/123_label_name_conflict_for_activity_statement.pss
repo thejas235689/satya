@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 123: Label name conflict for activity statement (page 202)
+// PSS v3.1 LRM — Example 123: Label name conflict for activity statement (page 202)
 action top-level scope, and from outside the action scope.
 action A {};
 action B {

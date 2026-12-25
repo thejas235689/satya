@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 349: Customized access functions (page 481)
+// PSS v3.1 LRM — Example 349: Customized access functions (page 481)
 import addr_reg_pkg::*;
 extend struct mem_access_desc_s {
   rand bool single_write;

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 238: Monitor inheritance and traversal (page 326)
+// PSS v3.1 LRM — Example 238: Monitor inheritance and traversal (page 326)
 component pss_top {
     action A { }
     action B { }

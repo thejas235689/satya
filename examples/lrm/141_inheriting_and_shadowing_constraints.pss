@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 141: Inheriting and shadowing constraints (page 220)
+// PSS v3.1 LRM — Example 141: Inheriting and shadowing constraints (page 220)
 constraint gt_a_list_elem(
 bit[64] val,
 list<bit[64]> l) {

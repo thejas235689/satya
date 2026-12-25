@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 363: Accessing registers based on their addresses (page 500)
+// PSS v3.1 LRM — Example 363: Accessing registers based on their addresses (page 500)
 component sub_blk : reg_group_c {
 reg_c<bit[32]>         r1;
 reg_c<bit[32]>         r2;

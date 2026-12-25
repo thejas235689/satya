@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 2: Format-string expansion in procedural context (page 51)
+// PSS v3.1 LRM — Example 2: Format-string expansion in procedural context (page 51)
 static const int C1 = 2;
 static const string C2 = """C1={{C1}}""";
 static const string C3 = """C1={{C4}}"""; // illegal reference, since

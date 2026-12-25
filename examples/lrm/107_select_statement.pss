@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 107: Select statement (page 190)
+// PSS v3.1 LRM — Example 107: Select statement (page 190)
 action my_test {
   my_action1         action1;
   my_action2         action2;

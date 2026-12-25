@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 97: Join_none (page 178)
+// PSS v3.1 LRM — Example 97: Join_none (page 178)
 activity {
   L1 : parallel join_select(1) {
     L2: do A;

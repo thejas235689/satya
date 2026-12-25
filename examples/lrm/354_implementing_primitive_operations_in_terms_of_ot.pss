@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 354: Implementing primitive operations in terms of other operations (page 487)
+// PSS v3.1 LRM — Example 354: Implementing primitive operations in terms of other operations (page 487)
 import target SV function void ubus_write8(string uvm_path, bit[64] addr,
 bit[8] data);
 component uvm_ubus_executor_c : executor_c<bus_trait_s> {

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 118: Hand-coded action traversal (page 198)
+// PSS v3.1 LRM — Example 118: Hand-coded action traversal (page 198)
 component pss_top {
     action A { };
     action B { };

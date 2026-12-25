@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 112: Replicate statement (page 194)
+// PSS v3.1 LRM — Example 112: Replicate statement (page 194)
 action my_test {
   rand int in [2..4] count;
   activity {

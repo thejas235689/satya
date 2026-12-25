@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 21: Declaring a map in a struct (page 87)
+// PSS v3.1 LRM — Example 21: Declaring a map in a struct (page 87)
 struct S {
    rand list<bit[8]> lst;
    exec pre_solve {              // Initialize the list

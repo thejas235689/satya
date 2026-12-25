@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 226: Empty scenarios (page 311)
+// PSS v3.1 LRM — Example 226: Empty scenarios (page 311)
 sequence {{}; s;}
 is
 equivalent

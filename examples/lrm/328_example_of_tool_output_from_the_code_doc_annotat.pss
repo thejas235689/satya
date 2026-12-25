@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 328: Example of tool output from the code_doc annotation (page 434)
+// PSS v3.1 LRM — Example 328: Example of tool output from the code_doc annotation (page 434)
 package std_pkg {
 annotation code_doc {
 string text;

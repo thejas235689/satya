@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 357: Example using complex data structures (page 490)
+// PSS v3.1 LRM — Example 357: Example using complex data structures (page 490)
 buffer data_buff {
    rand addr_claim_s<> mem_seg;
 };

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 156: Default value constraints on compound data types (page 234)
+// PSS v3.1 LRM — Example 156: Default value constraints on compound data types (page 234)
 struct my_struct {
   rand array<int,4> arr;
   constraint default arr == {0, 10, 20, 30}; // (1)

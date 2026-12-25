@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 189: Generating multiple scenarios (page 263)
+// PSS v3.1 LRM — Example 189: Generating multiple scenarios (page 263)
 component pss_top {
   buffer data_buff_s {
     rand int val;

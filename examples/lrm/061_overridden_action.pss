@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 61: Overridden action (page 141)
+// PSS v3.1 LRM — Example 61: Overridden action (page 141)
 component TrafficGen {
 action SendTraffic
 rand int in [1..64] n_bursts;

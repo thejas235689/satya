@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 243: Use of comp and this.comp with inheritance (page 333)
+// PSS v3.1 LRM — Example 243: Use of comp and this.comp with inheritance (page 333)
 component dma_base_c {
   action xfer_a {
     rand int i;

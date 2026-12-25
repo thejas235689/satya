@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 333: Function delegation to executor (page 444)
+// PSS v3.1 LRM — Example 333: Function delegation to executor (page 444)
 function void my_target_op(int param) {
 if (executor() != null ) {
    executor().my_target_op_impl(param);

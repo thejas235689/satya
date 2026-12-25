@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 32: Applying annotations (page 101)
+// PSS v3.1 LRM — Example 32: Applying annotations (page 101)
 @desc_s {.desc="Configures the IP"}
 action config {
   @desc_c {.desc="Scope annotation"};

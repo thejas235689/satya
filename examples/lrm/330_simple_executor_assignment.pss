@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 330: Simple executor assignment (page 439)
+// PSS v3.1 LRM — Example 330: Simple executor assignment (page 439)
 component C {
    executor_c<> e;
    executor_group_c<> eg;

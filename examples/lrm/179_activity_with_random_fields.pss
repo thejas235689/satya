@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 179: Activity with random fields (page 253)
+// PSS v3.1 LRM — Example 179: Activity with random fields (page 253)
 action A {
   rand bit[4] val;
 }

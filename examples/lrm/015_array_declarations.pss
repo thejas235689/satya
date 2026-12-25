@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 15: Array declarations (page 80)
+// PSS v3.1 LRM — Example 15: Array declarations (page 80)
 int my_int_arr1[20];
  // Square array declaration syntax
 array<int,20> my_int_arr2;

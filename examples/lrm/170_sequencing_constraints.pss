@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 170: Sequencing constraints (page 245)
+// PSS v3.1 LRM — Example 170: Sequencing constraints (page 245)
 state power_state_s {
   rand int in [0..3] domain_A, domain_B, domain_C;
   constraint domain_B in { prev.domain_B - 1,

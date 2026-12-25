@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 187: Post_solve ordering between action and flow objects (page 261)
+// PSS v3.1 LRM — Example 187: Post_solve ordering between action and flow objects (page 261)
 buffer mem_obj {
   exec post_solve { ... }
 };

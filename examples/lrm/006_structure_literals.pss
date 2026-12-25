@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 6: Structure literals (page 54)
+// PSS v3.1 LRM — Example 6: Structure literals (page 54)
 struct t {
   map<int,bool> m = {1:true, 2:false, 4:true, 8:false};
   constraint m[1]; // True, since the value "true" is associated with key "1"

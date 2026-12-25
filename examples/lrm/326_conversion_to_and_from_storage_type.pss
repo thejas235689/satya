@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 326: Conversion to and from storage type (page 433)
+// PSS v3.1 LRM — Example 326: Conversion to and from storage type (page 433)
 pure function float64 to_float(bit[52] mantissa, bit[11] exp, bit sign);
 typedef float_base_s<7,8> bfloat16_s;
 struct S {

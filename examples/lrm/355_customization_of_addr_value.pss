@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 355: Customization of addr_value() (page 488)
+// PSS v3.1 LRM — Example 355: Customization of addr_value() (page 488)
 component addr_window_exec_c : executor_c<> {
   bit[64] window_base   = 0x80000000;
   bit[64] window_size   = 0x1000;

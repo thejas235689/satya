@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 70: Locking and sharing arrays of resource objects (page 150)
+// PSS v3.1 LRM — Example 70: Locking and sharing arrays of resource objects (page 150)
 resource DMA_channel_s {
   rand bit[4] priority;
 };

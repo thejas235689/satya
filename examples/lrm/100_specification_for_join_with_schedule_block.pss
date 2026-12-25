@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 100: Specification for join with schedule block (page 181)
+// PSS v3.1 LRM — Example 100: Specification for join with schedule block (page 181)
 activity {
   L1 : schedule join_branch(L2) {
     L2: do A;

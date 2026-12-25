@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 11: Chandle data type (page 76)
+// PSS v3.1 LRM — Example 11: Chandle data type (page 76)
 function chandle do_init();
 struct info_s {
   chandle ptr;

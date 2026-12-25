@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 219: Concat vs sequence scenarios. Inline constraints with same behavior (page 301)
+// PSS v3.1 LRM — Example 219: Concat vs sequence scenarios. Inline constraints with same behavior (page 301)
 c5: cover {
   activity {
     concat {

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 276: Conditional processing (compile if) (page 363)
+// PSS v3.1 LRM — Example 276: Conditional processing (compile if) (page 363)
 action new_flow {
     activity { ... }
   }

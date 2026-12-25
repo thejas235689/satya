@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 35: Using non-constant expressions in aggregate literals (page 106)
+// PSS v3.1 LRM — Example 35: Using non-constant expressions in aggregate literals (page 106)
 struct s {
   int a, b, c, d;
 };

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 94: Join_branch (page 174)
+// PSS v3.1 LRM — Example 94: Join_branch (page 174)
 B b[2];
 activity {
    L1: parallel join_branch(L2) {

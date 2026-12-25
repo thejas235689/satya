@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 233: Inlined and standalone constraints in monitors (page 320)
+// PSS v3.1 LRM — Example 233: Inlined and standalone constraints in monitors (page 320)
 action read {
   rand bit [8] core;
 }

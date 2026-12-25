@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 309: Tagged exec file in an executor component (page 403)
+// PSS v3.1 LRM — Example 309: Tagged exec file in an executor component (page 403)
 struct shared_helpers_tag {}
 struct shared_helpers_s {
 exec declaration C = shared_helpers_tag : """

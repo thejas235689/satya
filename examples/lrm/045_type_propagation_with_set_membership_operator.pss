@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 45: Type propagation with set membership operator (page 124)
+// PSS v3.1 LRM — Example 45: Type propagation with set membership operator (page 124)
 import std_pkg::*;
 component pss_top {
     exec init_up {

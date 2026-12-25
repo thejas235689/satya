@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 342: Address space allocation example (page 465)
+// PSS v3.1 LRM — Example 342: Address space allocation example (page 465)
 import addr_reg_pkg::*;
 import mem_pkg::*;
 package mem_pkg {

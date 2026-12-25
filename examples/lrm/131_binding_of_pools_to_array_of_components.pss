@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 131: Binding of pools to array of components (page 211)
+// PSS v3.1 LRM — Example 131: Binding of pools to array of components (page 211)
 component mem_c {...}
 component top_c {
     mem_c mem[4];

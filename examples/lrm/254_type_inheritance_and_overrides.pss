@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 254: Type inheritance and overrides (page 345)
+// PSS v3.1 LRM — Example 254: Type inheritance and overrides (page 345)
 action axi_write_action { ... };
 action xlator_action {
   axi_write_action axi_action;

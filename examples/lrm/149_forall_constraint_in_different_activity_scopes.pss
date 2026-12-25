@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 149: Forall constraint in different activity scopes (page 228)
+// PSS v3.1 LRM — Example 149: Forall constraint in different activity scopes (page 228)
 action entry {
   rand int in [0..9] ax_limit;
   A a;

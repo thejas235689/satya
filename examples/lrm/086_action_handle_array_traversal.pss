@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 86: Action handle array traversal (page 165)
+// PSS v3.1 LRM — Example 86: Action handle array traversal (page 165)
 component pss_top {
     action A { }
     action entry {

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 91: Another parallel statement (page 169)
+// PSS v3.1 LRM — Example 91: Another parallel statement (page 169)
 action my_test {
    A a;
    B b;

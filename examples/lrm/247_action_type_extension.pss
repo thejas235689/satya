@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 247: Action type extension (page 337)
+// PSS v3.1 LRM — Example 247: Action type extension (page 337)
 component mem_ops_c {
 enum mem_block_tag_e {SYS_MEM, A_MEM, B_MEM, DDR};
 buffer mem_buff_s {

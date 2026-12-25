@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 242: Derived type is also a base type (page 332)
+// PSS v3.1 LRM — Example 242: Derived type is also a base type (page 332)
 component dma_base_c {
  action xfer_a {
  }

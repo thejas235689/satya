@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 194: Inferred traversal of an action outside of the containing component hierarchy (page 268)
+// PSS v3.1 LRM — Example 194: Inferred traversal of an action outside of the containing component hierarchy (page 268)
 component pss_top {
   buffer data_buff_s {...};
   pool data_buff_s data_mem1, data_mem2;

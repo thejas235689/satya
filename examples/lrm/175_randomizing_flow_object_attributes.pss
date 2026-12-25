@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 175: Randomizing flow object attributes (page 249)
+// PSS v3.1 LRM — Example 175: Randomizing flow object attributes (page 249)
 component top {
 buffer mem_obj {
 rand int dat;

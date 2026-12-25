@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 229: Scheduling scenario with common actions (page 314)
+// PSS v3.1 LRM — Example 229: Scheduling scenario with common actions (page 314)
 action read {}
 action write {}
 action send {}

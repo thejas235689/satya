@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 176: Randomizing resource object attributes (page 250)
+// PSS v3.1 LRM — Example 176: Randomizing resource object attributes (page 250)
 component top {
 enum rsrc_kind_e {A, B, C, D};
 resource rsrc_obj {

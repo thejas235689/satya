@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Satya against every example extracted from the PSS v3.0 LRM.
+"""Run Satya against every example extracted from the PSS v3.1 LRM.
 
 Most LRM examples are fragments (a bare action, a struct, a single field), so
 each snippet is tried with several minimal wrappings and the first that parses

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 212: Per-instance coverage of flow objects (page 286)
+// PSS v3.1 LRM — Example 212: Per-instance coverage of flow objects (page 286)
 enum mode_e { M0, M1, M2 }
 buffer b1 {
 rand mode_e mode;

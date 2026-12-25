@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 336: Example address trait type (page 453)
+// PSS v3.1 LRM — Example 336: Example address trait type (page 453)
 component transparent_addr_space_c
 <struct TRAIT: addr_trait_s = empty_addr_trait_s>
 : contiguous_addr_space_c<TRAIT> {};

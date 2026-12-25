@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 9: String data type (page 73)
+// PSS v3.1 LRM — Example 9: String data type (page 73)
 struct string_s {
   rand bit      a;
   rand string   s;

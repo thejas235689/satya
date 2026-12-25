@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 279: Compile assert (page 365)
+// PSS v3.1 LRM — Example 279: Compile assert (page 365)
 compile if (compile has(FIELD2)) {
   static const FIELD1 = 1;
 }

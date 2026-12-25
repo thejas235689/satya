@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 103: Repeat statement (page 186)
+// PSS v3.1 LRM — Example 103: Repeat statement (page 186)
 action  my_test {
    A a;
    B b;

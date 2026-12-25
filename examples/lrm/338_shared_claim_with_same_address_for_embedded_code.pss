@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 338: Shared claim with same address for embedded code using same compilation unit (page 459)
+// PSS v3.1 LRM — Example 338: Shared claim with same address for embedded code using same compilation unit (page 459)
 package user_executor_pkg {
 import executor_pkg::*;
 import addr_reg_pkg::*;

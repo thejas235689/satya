@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 301: Environment interrupt-handling functions (page 397)
+// PSS v3.1 LRM — Example 301: Environment interrupt-handling functions (page 397)
 component pss_top {
 dma_c dma;
 // Give the environment the context handle before any test code runs

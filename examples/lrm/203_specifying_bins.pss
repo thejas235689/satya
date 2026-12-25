@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 203: Specifying bins (page 278)
+// PSS v3.1 LRM — Example 203: Specifying bins (page 278)
 struct s {
 rand bit[10] v_a;
 covergroup {

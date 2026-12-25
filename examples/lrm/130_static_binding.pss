@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 130: Static binding (page 210)
+// PSS v3.1 LRM — Example 130: Static binding (page 210)
 struct mem_segment_s {...};
 buffer data_buff_s {
   rand mem_segment_s seg;

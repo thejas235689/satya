@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 341: Address space allocation example (page 463)
+// PSS v3.1 LRM — Example 341: Address space allocation example (page 463)
 component pss_top {
   action my_op {
     rand addr_claim_s<> claim;

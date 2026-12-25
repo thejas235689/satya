@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 133: Multiple state pools of the same state type (page 213)
+// PSS v3.1 LRM — Example 133: Multiple state pools of the same state type (page 213)
 state power_state_s {
    rand int in [0..4] level;
    constraint initial -> level == 0;

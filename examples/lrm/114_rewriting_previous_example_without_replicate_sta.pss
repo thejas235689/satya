@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 114: Rewriting previous example without replicate statement (page 195)
+// PSS v3.1 LRM — Example 114: Rewriting previous example without replicate statement (page 195)
 action my_test {
   activity {
     schedule {

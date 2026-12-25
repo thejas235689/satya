@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 43: Signedness propagation (page 122)
+// PSS v3.1 LRM — Example 43: Signedness propagation (page 122)
 import std_pkg::*;
 component pss_top {
   exec init_up {

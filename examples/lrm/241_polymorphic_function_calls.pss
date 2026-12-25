@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 241: Polymorphic function calls (page 331)
+// PSS v3.1 LRM — Example 241: Polymorphic function calls (page 331)
 import std_pkg::*;
 component base_c {
    target function void foo() {

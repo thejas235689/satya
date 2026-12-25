@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 83: Compound action traversal (page 163)
+// PSS v3.1 LRM — Example 83: Compound action traversal (page 163)
   action mem2mem_chain {
     activity {
       do mem_c::load_buff;

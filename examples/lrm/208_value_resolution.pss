@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 208: Value resolution (page 281)
+// PSS v3.1 LRM — Example 208: Value resolution (page 281)
 struct s {
 rand bit[3] p1;        // type expresses values in the range  0 to 7
 int [3]     p2;        // type expresses values in the range -4 to 3

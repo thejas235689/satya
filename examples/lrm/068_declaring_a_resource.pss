@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 68: Declaring a resource (page 148)
+// PSS v3.1 LRM — Example 68: Declaring a resource (page 148)
 resource DMA_channel_s {
   rand bit[4] priority;
 };

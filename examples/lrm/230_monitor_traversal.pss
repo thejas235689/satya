@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 230: Monitor traversal (page 316)
+// PSS v3.1 LRM — Example 230: Monitor traversal (page 316)
 action idle {}
 action read {}
 action write {}

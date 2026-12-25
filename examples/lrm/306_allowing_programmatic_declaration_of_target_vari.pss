@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 306: Allowing programmatic declaration of target variable declarations (page 401)
+// PSS v3.1 LRM — Example 306: Allowing programmatic declaration of target variable declarations (page 401)
 static my_int16 field__0;
 static my_int64 field__1;
 static my_int16 field__2;

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 129: Declaration of pool (page 208)
+// PSS v3.1 LRM — Example 129: Declaration of pool (page 208)
 buffer data_buff_s {
   rand mem_segment_s seg;
 };

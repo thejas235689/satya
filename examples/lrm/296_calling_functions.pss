@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 296: Calling functions (page 387)
+// PSS v3.1 LRM — Example 296: Calling functions (page 387)
 package external_functions_pkg {
   function bit[32] alloc_addr(bit[32] size);
 

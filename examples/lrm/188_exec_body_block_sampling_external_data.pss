@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 188: Exec body block sampling external data (page 262)
+// PSS v3.1 LRM — Example 188: Exec body block sampling external data (page 262)
 function bit[4] compute_val1(bit[4] v);
 function bit[4] compute_val2(bit[4] v);
 component pss_top {

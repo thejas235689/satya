@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 293: Generic parameter (page 385)
+// PSS v3.1 LRM — Example 293: Generic parameter (page 385)
 function void foo(int x, int y = 100);
 function void bar() {
    foo(3,200); // the value 200 is used for parameter y

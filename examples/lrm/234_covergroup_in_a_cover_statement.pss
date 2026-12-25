@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 234: Covergroup in a cover statement (page 321)
+// PSS v3.1 LRM — Example 234: Covergroup in a cover statement (page 321)
 enum locked_e { LOCKED, UNLOCKED };
 enum write_mode_e { WRITE_BACK, WRITE_THRU };
 action read {

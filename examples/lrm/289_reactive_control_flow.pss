@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 289: Reactive control flow (page 382)
+// PSS v3.1 LRM — Example 289: Reactive control flow (page 382)
 package external_functions_pkg {
 
   function bit[32] alloc_addr(bit[32] size);

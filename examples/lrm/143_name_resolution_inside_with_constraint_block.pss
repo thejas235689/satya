@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 143: Name resolution inside with constraint block (page 222)
+// PSS v3.1 LRM — Example 143: Name resolution inside with constraint block (page 222)
 component subc {
 action A {
 rand int f;

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 231: Data constraint at monitor instantiation (page 317)
+// PSS v3.1 LRM — Example 231: Data constraint at monitor instantiation (page 317)
 action read {
   rand bit [32] addr;
 }

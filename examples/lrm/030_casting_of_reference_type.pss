@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 30: Casting of reference type (page 99)
+// PSS v3.1 LRM — Example 30: Casting of reference type (page 99)
 package external_fn_pkg {
    enum align_e {byte_aligned=1, short_aligned=2, word_aligned=4};
    function bit[32] alloc_addr(bit[32] size, bit[4] align);

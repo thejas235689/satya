@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 258: Importing the name of a nested package (page 351)
+// PSS v3.1 LRM — Example 258: Importing the name of a nested package (page 351)
 package p1 {
 struct s { }
 package p2 {

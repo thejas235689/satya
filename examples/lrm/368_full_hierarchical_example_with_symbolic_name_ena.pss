@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 368: Full hierarchical example with symbolic name enable (page 506)
+// PSS v3.1 LRM — Example 368: Full hierarchical example with symbolic name enable (page 506)
 static const int NUM_REG_C = 3;
 static const int NUM_ENG   = 2;
 struct R1_s : packed_s<> { bit[32] fld; }

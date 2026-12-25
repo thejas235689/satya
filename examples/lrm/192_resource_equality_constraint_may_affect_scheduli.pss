@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 192: Resource equality constraint may affect scheduling (page 267)
+// PSS v3.1 LRM — Example 192: Resource equality constraint may affect scheduling (page 267)
 component pss_top {
   buffer    data_buff_s {bit[4] val;};
   resource  dma_descr   {bit[4] chan;};

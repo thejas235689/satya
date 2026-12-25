@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 329: Defining an executor group (page 437)
+// PSS v3.1 LRM — Example 329: Defining an executor group (page 437)
 struct master_trait_s : executor_trait_s {};
 component my_core_executor_c : executor_c<master_trait_s> { ... };
 component my_bus_vip_executor_c : executor_c<master_trait_s> { ... };

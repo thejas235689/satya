@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 245: Type extension (page 335)
+// PSS v3.1 LRM — Example 245: Type extension (page 335)
       extend action type_identifier { { action_body_item } }
     | extend monitor type_identifier { { monitor_body_item } }
     | extend component type_identifier { { component_body_item } }

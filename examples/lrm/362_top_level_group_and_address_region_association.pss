@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 362: Top-level group and address region association (page 499)
+// PSS v3.1 LRM — Example 362: Top-level group and address region association (page 499)
 component my_component_c
 {
    my_reg_grp0_c  grp0; // Top-level group

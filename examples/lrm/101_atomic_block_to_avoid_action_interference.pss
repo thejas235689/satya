@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 101: Atomic block to avoid action interference (page 183)
+// PSS v3.1 LRM — Example 101: Atomic block to avoid action interference (page 183)
 action bringup_a {}
 state config_s {
    rand mode_e mode;

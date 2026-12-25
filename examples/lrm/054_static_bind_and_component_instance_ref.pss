@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 54: Static bind and component instance-ref (page 134)
+// PSS v3.1 LRM — Example 54: Static bind and component instance-ref (page 134)
 buffer my_buffer { }
 component ab_c {
   action actA_a {

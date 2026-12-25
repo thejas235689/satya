@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 49: Component instantiation (page 129)
+// PSS v3.1 LRM — Example 49: Component instantiation (page 129)
 component vid_pipe_c { ... };
 component codec_c {
    vid_pipe_c pipeA, pipeB;

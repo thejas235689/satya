@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 274: Conditional compilation evaluation (page 361)
+// PSS v3.1 LRM — Example 274: Conditional compilation evaluation (page 361)
 compile if statements may appear in the following scopes:
 —
 Global/package

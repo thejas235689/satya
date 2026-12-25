@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 345: Packed PSS big-endian struct (page 472)
+// PSS v3.1 LRM — Example 345: Packed PSS big-endian struct (page 472)
 struct my_packed_struct : packed_s<BIG_ENDIAN> {
    bit[6] A;
    bit[2] B;

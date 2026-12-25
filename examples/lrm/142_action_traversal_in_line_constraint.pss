@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 142: Action traversal in-line constraint (page 221)
+// PSS v3.1 LRM — Example 142: Action traversal in-line constraint (page 221)
 action A {
   rand bit[4]   f;
 };

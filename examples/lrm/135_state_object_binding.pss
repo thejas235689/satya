@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 135: State object binding (page 215)
+// PSS v3.1 LRM — Example 135: State object binding (page 215)
 enum codec_config_mode_e {UNKNOWN, A, B}
 component codec_c {
   state configuration_s {

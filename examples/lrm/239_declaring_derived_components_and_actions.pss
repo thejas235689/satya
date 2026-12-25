@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 239: Declaring derived components and actions (page 329)
+// PSS v3.1 LRM — Example 239: Declaring derived components and actions (page 329)
 component base_c {
  action base_a {
  rand int i;

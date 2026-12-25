@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 265: Name resolution to declaration in nested namespace (page 355)
+// PSS v3.1 LRM — Example 265: Name resolution to declaration in nested namespace (page 355)
 package P1 {
  struct s {};
 };

@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 319: Test-realization concurrency (page 418)
+// PSS v3.1 LRM — Example 319: Test-realization concurrency (page 418)
 component dma_c {
   ref reg_c<bit>   done;
   channel_c<int> irq;

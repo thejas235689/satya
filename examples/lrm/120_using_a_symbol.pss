@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 120: Using a symbol (page 200)
+// PSS v3.1 LRM — Example 120: Using a symbol (page 200)
 component entity {
 action a { }
 action b { }

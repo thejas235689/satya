@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 191: Buffer equality constraint to limit inferencing (page 266)
+// PSS v3.1 LRM — Example 191: Buffer equality constraint to limit inferencing (page 266)
 component pss_top {
   buffer data_buff_s {bit[4] val;};
   pool   data_buff_s dbuf_p;

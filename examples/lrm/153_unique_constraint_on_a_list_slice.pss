@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 153: Unique constraint on a list slice (page 231)
+// PSS v3.1 LRM — Example 153: Unique constraint on a list slice (page 231)
 constraint form.
 13.1.11.1 Syntax
 Syntax 65—Default constraints

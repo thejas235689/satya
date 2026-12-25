@@ -1,4 +1,4 @@
-// PSS v3.0 LRM — Example 67: Multiple producers/consumers using the same buffer pool (page 147)
+// PSS v3.1 LRM — Example 67: Multiple producers/consumers using the same buffer pool (page 147)
 buffer data_buff {
     rand int int_attr;
 };
