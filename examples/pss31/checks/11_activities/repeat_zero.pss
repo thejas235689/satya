@@ -1,0 +1,13 @@
+// PSS 3.1, section 11.4.1. A zero-count repeat must not execute its body.
+component pss_top {
+    action setup {}
+    action transfer {}
+    action inspect {}
+    action finish {}
+
+    action test {
+        activity {
+            do setup; repeat (0) { do transfer; } do finish;
+        }
+    }
+}

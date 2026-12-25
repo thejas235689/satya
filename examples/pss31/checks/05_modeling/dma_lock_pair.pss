@@ -1,0 +1,15 @@
+// PSS 3.1, section 5.2.2.1. Parallel DMA jobs need distinct exclusive channels.
+resource channel_r {}
+
+component pss_top {
+    pool [2] channel_r dma;
+    bind dma *;
+    action copy_a { lock channel_r port; }
+    action copy_b { lock channel_r port; }
+
+    action test {
+        activity {
+            parallel { do copy_a; do copy_b; }
+        }
+    }
+}

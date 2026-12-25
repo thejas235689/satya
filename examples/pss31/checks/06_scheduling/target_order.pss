@@ -1,0 +1,11 @@
+// PSS 3.1, section 6.4. Observe two native C calls in the order specified by the activity.
+component pss_top {
+    action arm { exec body C = """puts("ARMED");"""; }
+    action drain { exec body C = """puts("DRAINED");"""; }
+
+    action test {
+        activity {
+            do arm; do drain;
+        }
+    }
+}

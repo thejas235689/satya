@@ -1,0 +1,6 @@
+// PSS 3.1, section 7.6.4. Individual strings are allowed but a range of strings is invalid.
+component pss_top {
+    action test {
+        rand string in ["A".."Z"] label;
+    }
+}

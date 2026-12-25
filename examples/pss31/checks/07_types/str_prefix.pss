@@ -1,0 +1,10 @@
+// PSS 3.1, section 7.6.2. Check src[..1] on a repeated token.
+component pss_top {
+    action test {
+        string src; string result;
+        exec pre_solve {
+            src = "Ab:cd:Ab";
+            result = src[..1];
+        }
+    }
+}

@@ -40,6 +40,19 @@ jobs:
           path: satya-feature-proof.log
           if-no-files-found: warn
 
+      - name: Check PSS 3.1 examples against the reviewed gaps
+        run: |
+          python3 examples/pss31/checks/run.py --satya target/release/satya \
+            --out target/pss31-evidence --regression
+
+      - name: Save PSS 3.1 traces and comparisons
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pss31-evidence
+          path: target/pss31-evidence/
+          if-no-files-found: warn
+
       - name: Run the built-in demo
         run: cargo run --release -- demo
 

@@ -1,0 +1,12 @@
+// PSS 3.1, section 7.8. Read two assigned fields of a descriptor.
+struct descriptor_s { int base; int length; }
+
+component pss_top {
+    action test {
+        descriptor_s desc; int last;
+        exec pre_solve {
+            desc.base = 256; desc.length = 16;
+            last = desc.base + desc.length - 1;
+        }
+    }
+}

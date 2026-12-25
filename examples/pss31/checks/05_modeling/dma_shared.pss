@@ -1,0 +1,15 @@
+// PSS 3.1, section 5.2.2.2. Two readers can share one channel.
+resource channel_r {}
+
+component pss_top {
+    pool [1] channel_r dma;
+    bind dma *;
+    action read_a { share channel_r port; }
+    action read_b { share channel_r port; }
+
+    action test {
+        activity {
+            parallel { do read_a; do read_b; }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+// PSS 3.1, section 7.2.2. The declared domain gives a default of 0.
+component pss_top {
+    action test {
+        int in [-10..5] g;
+    }
+}

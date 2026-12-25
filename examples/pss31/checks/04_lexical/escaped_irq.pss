@@ -1,0 +1,11 @@
+// PSS 3.1, section 4.3. Read an escaped interrupt field with punctuation.
+component pss_top {
+    action test {
+        int \irq-7 ;
+        int result;
+        exec pre_solve {
+            \irq-7 = 12;
+            result = \irq-7 + 1;
+        }
+    }
+}

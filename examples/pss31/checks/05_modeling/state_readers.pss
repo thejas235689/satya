@@ -1,0 +1,18 @@
+// PSS 3.1, section 5.1.3. Two readers may share the same state concurrently.
+state power_s { rand bit[3] level; }
+
+component pss_top {
+    pool power_s rail;
+    bind rail *;
+    action wake { output power_s target; constraint target.level == 5; }
+    action sleep_a { output power_s target; constraint target.level == 1; }
+    action poll { input power_s current; }
+    action inspect { input power_s current; }
+
+    action test {
+        activity {
+            do wake;
+            parallel { do poll; do inspect; }
+        }
+    }
+}

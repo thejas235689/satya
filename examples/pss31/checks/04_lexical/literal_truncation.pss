@@ -1,0 +1,9 @@
+// PSS 3.1, section 4.6.1. A 4-bit literal drops its high nibble before widening.
+component pss_top {
+    action test {
+        int result;
+        exec pre_solve {
+            result = 4'hAB;
+        }
+    }
+}

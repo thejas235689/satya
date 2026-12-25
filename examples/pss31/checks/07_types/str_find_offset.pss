@@ -1,0 +1,10 @@
+// PSS 3.1, section 7.6.3. Check src.find("Ab", 1) on a repeated token.
+component pss_top {
+    action test {
+        string src; int result;
+        exec pre_solve {
+            src = "Ab:cd:Ab";
+            result = src.find("Ab", 1);
+        }
+    }
+}

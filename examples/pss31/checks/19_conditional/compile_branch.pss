@@ -1,0 +1,8 @@
+// PSS 3.1, section 19.2. Keep only the enabled declaration.
+component pss_top {
+    compile if (false) {
+        action test { int v; exec pre_solve { v = 0; } }
+    } else {
+        action test { int v; exec pre_solve { v = 42; } }
+    }
+}

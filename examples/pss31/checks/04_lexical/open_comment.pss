@@ -1,0 +1,7 @@
+// PSS 3.1, section 4.1. Reject an unterminated comment.
+component pss_top {
+    action test {
+        int x;
+    }
+}
+/* missing close

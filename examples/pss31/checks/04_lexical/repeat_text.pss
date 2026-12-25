@@ -1,0 +1,9 @@
+// PSS 3.1, section 4.7.1.2. A template emits a label for each DMA lane.
+component pss_top {
+    action test {
+        string label;
+        exec pre_solve {
+            label = """{% repeat (i : 3) %}ch{{i}};{%%}""";
+        }
+    }
+}

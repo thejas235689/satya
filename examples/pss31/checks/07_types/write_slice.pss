@@ -1,0 +1,10 @@
+// PSS 3.1, section 7.6.2. Reject assignment to a substring.
+component pss_top {
+    action test {
+        string src;
+        exec pre_solve {
+            src = "Ab:cd:Ab";
+            src[0..1] = "xy";
+        }
+    }
+}

@@ -1,0 +1,15 @@
+// PSS 3.1, section 5.2.2.2. A reader acquires the channel after unlock.
+resource channel_r {}
+
+component pss_top {
+    pool [1] channel_r dma;
+    bind dma *;
+    action copy_a { lock channel_r port; }
+    action read_b { share channel_r port; }
+
+    action test {
+        activity {
+            do copy_a; do read_b;
+        }
+    }
+}

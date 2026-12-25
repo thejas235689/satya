@@ -1,0 +1,5 @@
+// PSS 3.1, section 19.4. A false compile assertion is a diagnostic.
+component pss_top {
+    compile assert (2 * 4 == 9);
+    action test {}
+}

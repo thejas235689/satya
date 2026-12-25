@@ -1,0 +1,13 @@
+// PSS 3.1, section 6.3.4. Parallel independent branches are one concurrent case.
+component pss_top {
+    action setup {}
+    action transfer {}
+    action inspect {}
+    action finish {}
+
+    action test {
+        activity {
+            parallel { do transfer; do inspect; }
+        }
+    }
+}

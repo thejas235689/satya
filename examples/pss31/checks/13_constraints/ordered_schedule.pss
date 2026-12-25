@@ -1,0 +1,16 @@
+// PSS 3.1, section 13.2. Resolve the dependency chain inside an unordered schedule.
+component pss_top {
+    action setup {}
+    action transfer {}
+    action inspect {}
+    action finish {}
+
+    action test {
+        setup a; transfer b; finish c;
+        activity {
+            schedule { c; b; a; }
+            constraint sequence {a, b};
+            constraint sequence {b, c};
+        }
+    }
+}

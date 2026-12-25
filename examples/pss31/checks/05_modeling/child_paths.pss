@@ -1,0 +1,19 @@
+// PSS 3.1, section 5.3.1. Resolve each child action in its declaring component.
+component source_c {
+    action produce { int word; exec pre_solve { word = 7; } }
+}
+component sink_c {
+    action consume { int done; exec pre_solve { done = 1; } }
+}
+
+component pss_top {
+    source_c src;
+    sink_c dst;
+
+    action test {
+        activity {
+            do source_c::produce;
+            do sink_c::consume;
+        }
+    }
+}

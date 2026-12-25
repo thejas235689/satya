@@ -1,0 +1,15 @@
+// PSS 3.1, section 5.1.2. A stream needs a synchronized partner and matching data.
+stream beat_s { rand bit[8] payload; }
+
+component pss_top {
+    pool beat_s link;
+    bind link *;
+    action drive { output beat_s tx; constraint tx.payload == 90; }
+    action sample { input beat_s rx; }
+
+    action test {
+        activity {
+            parallel { do drive; do sample; }
+        }
+    }
+}

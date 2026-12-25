@@ -1,0 +1,15 @@
+// PSS 3.1, section 5.4. Producer and consumer agree on one legal tag.
+buffer packet_b { rand bit[8] tag; }
+
+component pss_top {
+    pool packet_b packets;
+    bind packets *;
+    action send { output packet_b tx; constraint tx.tag == 37; }
+    action receive { input packet_b rx; constraint rx.tag in [32..40]; int seen; exec post_solve { seen = rx.tag; } }
+
+    action test {
+        activity {
+            do send; do receive;
+        }
+    }
+}

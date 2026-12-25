@@ -1,0 +1,6 @@
+// PSS 3.1, section 7.6. Require an actual empty string, not integer zero.
+component pss_top {
+    action test {
+        string txt;
+    }
+}

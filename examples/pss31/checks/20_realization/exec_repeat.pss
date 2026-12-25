@@ -1,0 +1,10 @@
+// PSS 3.1, section 20.7.6. Accumulate four beats in a procedural loop.
+component pss_top {
+    action test {
+        int total;
+        exec pre_solve {
+            total = 0;
+            repeat (4) { total = total + 8; }
+        }
+    }
+}

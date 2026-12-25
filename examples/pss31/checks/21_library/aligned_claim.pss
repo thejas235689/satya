@@ -1,0 +1,19 @@
+// PSS 3.1, section 21.11. Allocate a 16-byte aligned block inside one SRAM region.
+import addr_reg_pkg::*;
+
+component pss_top {
+    transparent_addr_space_c<> sram;
+    transparent_addr_region_s<> region;
+    exec init_up {
+        region.addr = 0x1003;
+        region.size = 128;
+        (void)sram.add_region(region);
+    }
+    action test {
+        rand transparent_addr_claim_s<> block;
+        constraint block.size == 16;
+        constraint block.alignment == 16;
+        bit[64] base;
+        exec post_solve { base = block.addr; }
+    }
+}

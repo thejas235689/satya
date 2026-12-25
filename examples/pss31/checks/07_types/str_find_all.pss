@@ -1,0 +1,15 @@
+// PSS 3.1, section 7.6.3. Check both list length and ordered elements.
+component pss_top {
+    action test {
+        string src; list<int> parts; int count;
+        int v0;
+        int v1;
+        exec pre_solve {
+            src = "Ab:cd:Ab";
+            parts = src.find_all("Ab");
+            count = parts.size();
+            v0 = parts[0];
+            v1 = parts[1];
+        }
+    }
+}

@@ -1,0 +1,9 @@
+// PSS 3.1, section 7.4. An uninitialized bool is false. Inversion is true.
+component pss_top {
+    action test {
+        bool empty; bool inverted;
+        exec pre_solve {
+            inverted = !false;
+        }
+    }
+}

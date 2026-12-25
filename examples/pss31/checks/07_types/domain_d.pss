@@ -1,0 +1,6 @@
+// PSS 3.1, section 7.2.2. Every sampled value must respect the domain and width.
+component pss_top {
+    action test {
+        rand bit[5] in [1,2,4] d;
+    }
+}

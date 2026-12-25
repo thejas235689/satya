@@ -1,0 +1,23 @@
+// PSS 3.1, section 9.3. Check both links of a three-stage DMA transfer.
+buffer packet_b { rand bit[8] tag; }
+buffer reply_b { rand int ack; }
+
+component pss_top {
+    pool packet_b packets;
+    bind packets *;
+    pool reply_b replies;
+    bind replies *;
+    action req { output packet_b tx; constraint tx.tag == 12; }
+    action engine {
+        input packet_b rx;
+        output reply_b response;
+        constraint response.ack == rx.tag + 1;
+    }
+    action complete { input reply_b result; }
+
+    action test {
+        activity {
+            do req; do engine; do complete;
+        }
+    }
+}

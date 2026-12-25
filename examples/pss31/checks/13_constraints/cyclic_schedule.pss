@@ -1,0 +1,16 @@
+// PSS 3.1, section 13.2. No concrete action should be emitted for a cycle.
+component pss_top {
+    action setup {}
+    action transfer {}
+    action inspect {}
+    action finish {}
+
+    action test {
+        setup a; finish b;
+        activity {
+            schedule { a; b; }
+            constraint sequence {a, b};
+            constraint sequence {b, a};
+        }
+    }
+}

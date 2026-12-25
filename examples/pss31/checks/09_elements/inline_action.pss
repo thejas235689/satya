@@ -1,0 +1,11 @@
+// PSS 3.1, section 9.2. Two traversals of the same action use different constraints.
+component pss_top {
+    action issue { rand int beats; }
+
+    action test {
+        activity {
+            do issue with { beats == 4; }
+            do issue with { beats == 8; }
+        }
+    }
+}

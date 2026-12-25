@@ -1,0 +1,8 @@
+// PSS 3.1, section 13.1.6. A long transfer forces the burst flag.
+component pss_top {
+    action test {
+        rand int length; rand bit burst;
+        constraint length == 64;
+        constraint (length > 32) -> burst == 1;
+    }
+}

@@ -1,0 +1,12 @@
+// PSS 3.1, section 4.6.1. Use four representations of the same transfer size.
+component pss_top {
+    action test {
+        int dec_v; int oct_v; int hex_v; int bin_v;
+        exec pre_solve {
+            dec_v = 60;
+            oct_v = 074;
+            hex_v = 8'h3C;
+            bin_v = 0b0011_1100;
+        }
+    }
+}

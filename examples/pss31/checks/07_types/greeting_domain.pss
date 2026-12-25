@@ -1,0 +1,6 @@
+// PSS 3.1, section 7.6.4. Only the three declared greetings are legal.
+component pss_top {
+    action test {
+        rand string in ["Hello", "Hallo", "Ni Hao"] greeting;
+    }
+}

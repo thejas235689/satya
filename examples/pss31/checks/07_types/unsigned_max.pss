@@ -1,0 +1,9 @@
+// PSS 3.1, section 7.2.1. Preserve all bits in an unsigned 64-bit value.
+component pss_top {
+    action test {
+        bit[64] mask;
+        exec pre_solve {
+            mask = 64'hFFFF_FFFF_FFFF_FFFF;
+        }
+    }
+}
