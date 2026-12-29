@@ -16,14 +16,14 @@ Use Bash, Git and a current stable [Rust toolchain](https://rustup.rs/).
 The Rust CLI uses only the standard library. The examples below also use a
 C compiler with POSIX threads and Python 3.9 or newer. UVM is optional.
 
-For a fresh checkout, start here. If you already have the campaign branch,
-go to the next block from the repository root.
+For a fresh checkout, start here. If your checkout already contains
+`examples/native_smoke.pss`, start with the build block in the repository root.
 
 ```bash
 git clone https://github.com/thejas235689/satya.git
 cd satya
-# Use the feature branch while the campaign command is awaiting merge.
-if [ ! -f examples/campaign/dma.psf ]; then
+# Only needed until the new examples reach main.
+if [ ! -f examples/native_smoke.pss ]; then
     git switch --track origin/work/portable-stimulus-campaigns
 fi
 ```
