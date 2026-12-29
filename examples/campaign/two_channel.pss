@@ -1,0 +1,12 @@
+extend component pss_top {
+    action test {
+        activity {
+            do reset_dma;
+            parallel {
+                do move_dma;
+                do move_dma;
+            }
+            do check_dma with { active_channels == 2; };
+        }
+    }
+}

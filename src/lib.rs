@@ -33,6 +33,7 @@
 pub mod ast;
 pub mod backend;
 pub mod bdd;
+pub mod campaign;
 pub mod engine;
 mod native_exec;
 pub mod error;

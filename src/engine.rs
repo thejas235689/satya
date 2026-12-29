@@ -212,6 +212,9 @@ enum ExecBinding {
 }
 
 struct Engine<'a> {
+    // Only campaign generation requests executable, checked branch plans.
+    goals: Option<&'a BTreeMap<String, Vec<Expr>>>,
+    visits: BTreeMap<String, usize>,
     model: &'a Model,
     native: Option<crate::native_exec::Runtime>,
     seed: u64,
@@ -500,19 +503,27 @@ fn ordered_direct_schedule(
 
 /// Run a scenario rooted at `root_action`.
 pub fn run_scenario(model: &Model, root_action: &str, seed: u64) -> Scenario {
-    run_scenario_impl(model, root_action, seed, false).0
+    run_scenario_impl(model, root_action, seed, false, None).0
 }
 
 /// Opt-in realization of the bounded language-neutral procedural subset.
 pub fn run_native_scenario(model: &Model, root_action: &str, seed: u64) -> (Scenario, Option<String>) {
-    run_scenario_impl(model, root_action, seed, true)
+    run_scenario_impl(model, root_action, seed, true, None)
 }
 
-fn run_scenario_impl(model: &Model, root_action: &str, seed: u64, native: bool)
+pub(crate) fn plan_campaign(model: &Model, root: &str, seed: u64,
+    goals: &BTreeMap<String, Vec<Expr>>) -> Scenario {
+    run_scenario_impl(model, root, seed, false, Some(goals)).0
+}
+
+fn run_scenario_impl(model: &Model, root_action: &str, seed: u64, native: bool,
+    goals: Option<&BTreeMap<String, Vec<Expr>>>)
     -> (Scenario, Option<String>)
 {
     let top = model.top.clone();
     let mut eng = Engine {
+        goals,
+        visits: BTreeMap::new(),
         model,
         native: native.then(crate::native_exec::Runtime::new),
         seed,
@@ -737,6 +748,11 @@ impl<'a> Engine<'a> {
                     rt.failure = Some(format!("runtime solve_fail: compound action {} has unsatisfied or unevaluated constraints", action.name));
                     return;
                 }
+            }
+            if self.goals.is_some() && (report.satisfied != report.total
+                || !report.unsupported.is_empty() || !report.unevaluated.is_empty()) {
+                self.warnings.push(format!("compound solve failed: {}", action.name));
+                return;
             }
             let ctx = report.assignment.values;
             let handles = self.handles_of(action, &component);
@@ -1147,7 +1163,7 @@ impl<'a> Engine<'a> {
                 branch_steps[k] = start..self.steps.len();
             }
         }
-        if continuation.is_some() {
+        if continuation.is_some() || self.goals.is_some() {
             self.joins.push(JoinDependency {
                 group: g,
                 policy,
@@ -1239,8 +1255,10 @@ impl<'a> Engine<'a> {
                             }
                         }
                         Some(e) => {
-                            if eval_condition_opt(e, ctx, self.model, self.seed) == Some(true) {
-                                candidates.push(body);
+                            match eval_condition_opt(e, ctx, self.model, self.seed) {
+                                Some(true) => candidates.push(body),
+                                None if self.goals.is_some() => self.warnings.push("unknown select guard".into()),
+                                _ => {}
                             }
                         }
                     }
@@ -1315,7 +1333,12 @@ impl<'a> Engine<'a> {
                 // condition observes the enclosing action's fields through `ctx`,
                 // and `MAX_REPEAT` bounds a condition that never turns false.
                 let while_test = while_cond.as_ref();
-                let n = eval_count(count, self.model, ctx).unwrap_or(1);
+                let count_value = eval_count(count, self.model, ctx);
+                if self.goals.is_some() && !count_value.is_some_and(|v| v >= 0) {
+                    self.warnings.push("unknown or negative repeat count".into());
+                    return;
+                }
+                let n = count_value.unwrap_or(1);
                 let kind = if *is_replicate { "replicate" } else { "repeat" };
                 if n > MAX_REPEAT {
                     self.warnings
@@ -1499,7 +1522,7 @@ impl<'a> Engine<'a> {
                     }
                     return;
                 }
-                if els.is_some() {
+                if self.goals.is_some() || els.is_some() {
                     self.warnings
                         .push("conditional activity: taking the `then` branch".into());
                 }
@@ -4058,6 +4081,20 @@ impl<'a> Engine<'a> {
             self.exec_stmts(&e.stmts, &mut pre);
         }
         pre.extend(input_values.clone());
+        // Apply each directed goal as an additional hard solve constraint.
+        // Never overwrite the generated assignment to manufacture a hit.
+        let directed;
+        let extra = if let Some(goals) = self.goals.filter(|g| !g.is_empty()) {
+            let visit = self.visits.entry(action.name.clone()).or_default();
+            let instance = format!("{}[{}]", action.name, *visit);
+            *visit += 1;
+            let all = goals.get(&action.name).into_iter().flatten();
+            let one = goals.get(&instance).into_iter().flatten();
+            directed = extra.iter().chain(all).chain(one).cloned().collect::<Vec<_>>();
+            directed.as_slice()
+        } else {
+            extra
+        };
         let report = solver::solve_with_text(
             self.model,
             action,
@@ -4189,6 +4226,17 @@ impl<'a> Engine<'a> {
             }
         }
 
+        if self.goals.is_some() {
+            let mut env = Env::new(self.model);
+            env.seed = self.seed ^ self.steps.len() as u64;
+            let hard = action.constraints.iter().map(|c| &c.expr);
+            for expr in hard.chain(extra) {
+                if !solver::eval(expr, &solved, &env).is_some_and(|v| v != 0) {
+                    self.warnings.push(format!("{}: failed or unknown constraint {}",
+                        action.name, crate::backend::render_sv(expr)));
+                }
+            }
+        }
         // Sample the model's coverpoints and crosses against this instance
         // (PSS 18.3, 18.4).
         if self.in_cover {

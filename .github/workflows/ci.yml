@@ -25,6 +25,9 @@ jobs:
       - name: Test
         run: cargo test
 
+      - name: Run threaded C campaigns and verify coverage replay
+        run: python3 tests/campaign/run.py
+
       - name: Run and require all 162 feature proof checks
         shell: bash
         run: |
@@ -108,3 +111,28 @@ jobs:
           name: satya-runtime-corpus
           path: satya-runtime-results/
           if-no-files-found: warn
+
+  campaign-uvm:
+    name: Two-channel UVM campaign
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: accellera-official/uvm-core
+          ref: 78c06547a2a0a29b3dc9dcafae62b75b2ff61544
+          path: uvm-core
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Satya and install Verilator
+        run: |
+          cargo build --locked --release
+          python -m pip install "verilator==5.54.0"
+      - name: Verify delivery, overlap, skew and completion against the manifest
+        env:
+          VERILATOR: verilator-cli
+        run: UVM_SRC="$PWD/uvm-core/src" bash tests/campaign/uvm.sh
