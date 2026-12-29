@@ -1,0 +1,10 @@
+// An IP-level derivative of the same action library.
+extend component pss_top {
+    action test {
+        activity {
+            do reset_dma;
+            do move_dma;
+            do check_dma with { active_channels == 1; };
+        }
+    }
+}

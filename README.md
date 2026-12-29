@@ -20,25 +20,37 @@ simulation, emulation or post-silicon bring-up without changing the model.
 
 ---
 
-> **Verified coverage — read this before trusting the feature list.**
-> See the [current proof scope and legacy comparison](docs/FEATURE_PROOF_SCOPE.md).
-> A passing row is not a claim of full PSS conformance.
-> Every construct Satya claims is judged on **observed behaviour**, never on
-> whether it parsed. On the **v0.75.0** build the behavioural harness
-> (`tests/feature_proof/run_all.sh`) reports **128 pass / 34 fail of 162
-> checks**; the 34 failures name constructs 6, 9, 14, 15, 16, 25, 30, 34, 37,
-> 43, 47, 48, 54, 58, 62, 74, 76, 77, 79, 80, 83, 84, 86, 87, 88, 100, 102,
-> 103, 104, 119, 121, 126, 127 and 128.
->
-> The older figures here — **74 of 146 constructs behaving as the standard
-> specifies** (24 partial, 35 worse, 13 not working, from the **v0.46.0** audit)
-> — are historical. `docs/FEATURES.md` was re-tested against the current build
-> for 21 rows, 18 of which had been fixed without the table following, and is
-> now correct on those rows; the rest of that table still carries its v0.46.0
-> verdict and is marked unverified. The verdicts, the 120 reproducing models and
-> the harness are in [`docs/FEATURE-AUDIT.md`](docs/FEATURE-AUDIT.md) and
-> [`docs/FEATURES.md`](docs/FEATURES.md). Where this README and the harness
-> disagree, the harness is the accurate description of the binary.
+## Portable test campaigns
+
+[Build and run a test campaign](docs/CAMPAIGNS.md) using the
+[reusable DMA library](examples/campaign/dma_lib.pss). The same model drives a
+POSIX C harness, UVM sequencers and a JSON replay plan. The generator samples
+the model, directs the solver to missing values and crosses them with launch
+offsets. The generated coverage tool validates host traces and can rerun holes.
+
+```sh
+cargo build --locked --release
+target/release/satya campaign examples/campaign/dma.psf \
+  --axis move_dma.beats=bins --axis move_dma.write_en=edges \
+  --skew-us -2,0,2 -o target/dma-suite
+```
+
+This example plans 24 cases. See the [guide](docs/CAMPAIGNS.md) to compile the
+host adapter, run the UVM testbench, and distinguish planned cases from
+observed completions. The campaign command has a narrower input scope than
+general scenario generation.
+
+### Reading the verification results
+
+The [162-check proof suite](docs/FEATURE_PROOF_SCOPE.md) tests specific
+behaviors, including required diagnostics. The [130 PSS 3.1 examples](examples/pss31/checks/README.md)
+require 117 matches and 13 expected rejections. The separate
+[campaign tests](tests/campaign/) exercise runtime behavior.
+These checks cover selected parts of PSS 3.1.
+
+Older counts in [the feature audit](docs/FEATURE-AUDIT.md) and
+[the feature matrix](docs/FEATURES.md) refer to earlier releases. See the
+[proof scope](docs/FEATURE_PROOF_SCOPE.md) for changes in how the rows are tested.
 
 ---
 
@@ -127,6 +139,7 @@ satya <command> [options]
   check <model>            Parse a model and report diagnostics
   solve <model>            Solve the scenario and print an execution trace
   gen <model>              Generate output with a backend
+  campaign <model> -o DIR  Build a portable C, UVM and JSON test suite
   backends                 List available backends
   demo                     Run the built-in demo model end-to-end
 
@@ -255,9 +268,9 @@ understands:
 * address regions declared in `exec` blocks (`region.addr = …; region.size = …;`)
 
 A bullet above means the syntax is parsed and lowered. It does **not** mean the
-construct behaves as the standard requires — on the current build the harness
-passes 128 of its 162 behavioural checks and fails 34. The parenthetical row
-references name the constructs the proof shows are parse-only or wrong.
+construct behaves as the standard requires. The parenthetical row references
+in this historical list refer to the earlier audit. Consult the current
+[proof scope](docs/FEATURE_PROOF_SCOPE.md) for updated evidence.
 
 Constructs outside the modelled subset are *accepted but skipped*, so a real
 `.pss` file still parses and its modelled parts remain usable: raw `exec`

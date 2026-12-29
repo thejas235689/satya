@@ -1,0 +1,25 @@
+// Reusable transfer intent. The target supplies the memory map and driver.
+resource channel_r { }
+
+component pss_top {
+    pool [2] channel_r channels;
+    bind channels *;
+
+    action reset_dma { }
+    action move_dma {
+        lock channel_r channel;
+        rand int in [1..16] beats;
+        rand bit[1] write_en;
+        rand int in [0..15] offset_words;
+        constraint fits { offset_words + beats <= 16; }
+        covergroup {
+            coverpoint beats {
+                bins short_xfer = [1..2];
+                bins long_xfer = [15..16];
+            }
+            coverpoint write_en;
+            cross beats, write_en;
+        } transfers;
+    }
+    action check_dma { rand int in [1..2] active_channels; }
+}

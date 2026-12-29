@@ -30,6 +30,12 @@ COMMANDS:
     solve <model>            Solve the scenario and print a solver trace
     run <model>              Execute supported portable exec bodies and print a trace
     gen <model>              Generate output with a backend
+    campaign <model> -o DIR  Generate a checked C / UVM / JSON test suite
+        --axis A.x=1,2,3     Cross values of a random field (repeatable, or =edges)
+        --axis A.x=bins      Expand explicit action-local coverpoint values
+        --axis A[0].x=edges  Target a zero-based action occurrence
+        --skew-us -5,0,5     Signed inter-lane launch spacing in microseconds
+        --tries N            Solver seeds per goal (default 4, starting at --seed)
     backends                 List available backends
     demo                     Run the built-in demo model end-to-end
     help                     Show this message
@@ -124,6 +130,12 @@ fn run(args: &[String]) -> PssResult<()> {
             Ok(())
         }
         "demo" => cmd_demo(rest),
+        "campaign" => {
+            let cfg = satya::campaign::Config::parse(rest)?;
+            let model = load_models(&cfg.files)?;
+            let root = pick_action(&model, cfg.action.as_deref())?;
+            cfg.generate(&model, &root)
+        }
         "parse" => {
             let files = positional_files(rest);
             let model = load_models(&files)?;
@@ -303,7 +315,7 @@ fn run(args: &[String]) -> PssResult<()> {
                     let vals: Vec<String> = w.iter().map(|(k, v)| format!("{}={}", k, v)).collect();
                     (format!("{}: SAT — {}", label, vals.join(" ")), 0)
                 }
-                Proof::Vacuous(v) if label == "equivalence" => (
+                Proof::Vacuous(_) if label == "equivalence" => (
                     "equivalence: EQUIVALENT — the two constraint sets are the same function"
                         .to_string(),
                     0,
