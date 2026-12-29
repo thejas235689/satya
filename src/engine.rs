@@ -9,6 +9,7 @@
 
 mod text;
 mod inference;
+mod lookahead;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -738,7 +739,11 @@ impl<'a> Engine<'a> {
             // Solve the container action first so its random fields — a repeat
             // count, for instance — are available while walking the activity.
             let seed = self.seed ^ (depth as u64) ^ 0x5EED;
-            let report = if has_pre {
+            let handles = self.handles_of(action, &component);
+            let joint = self.joint_problem(action, act, &handles);
+            let report = if let Some((joint_action, extra)) = &joint {
+                solver::solve_with(self.model, joint_action, seed, extra, &pre)
+            } else if has_pre {
                 solver::solve_with(self.model, action, seed, &[], &pre)
             } else {
                 solver::solve(self.model, action, seed)
@@ -755,7 +760,17 @@ impl<'a> Engine<'a> {
                 return;
             }
             let ctx = report.assignment.values;
-            let handles = self.handles_of(action, &component);
+            if let Some((joint_action, extra)) = &joint {
+                let mut env = Env::for_action(self.model, action);
+                env.seed = seed;
+                for expr in joint_action.constraints.iter().map(|c| &c.expr).chain(extra) {
+                    if !solver::eval(expr, &ctx, &env).is_some_and(|v| v != 0) {
+                        self.warnings.push(format!("{}: joint solve failed for {}",
+                            action.name, crate::backend::render_sv(expr)));
+                        return;
+                    }
+                }
+            }
             let handle_arrays = self.handle_arrays_of(action, &component);
             self.handle_scopes.push(handles);
             self.handle_array_scopes.push(handle_arrays);
@@ -1481,6 +1496,9 @@ impl<'a> Engine<'a> {
                     self.walk_activity(body, component.to_string(), depth, mode, group, ctx);
                 }
             }
+            ActivityStmt::Block(body) => {
+                self.walk_activity(body, component.to_string(), depth, mode, group, ctx);
+            }
             ActivityStmt::Atomic(body) => {
                 self.walk_activity(body, component.to_string(), depth, StepMode::Atomic, group, ctx);
             }
@@ -1645,7 +1663,14 @@ impl<'a> Engine<'a> {
                 None => match self.resolve_handle(&action_name) {
                     Some((hcomp, hact)) => {
                         match self.model.find_action(Some(&hcomp), &hact).cloned() {
-                            Some(act) => self.walk_action(&act, hcomp, depth, mode, group, false),
+                            Some(act) => {
+                                let fixed = lookahead::handle_constraints(&action_name, &act, ctx);
+                                if fixed.is_empty() {
+                                    self.walk_action(&act, hcomp, depth, mode, group, false);
+                                } else {
+                                    self.record_step(&act, hcomp, depth, mode, group, &fixed, &BTreeMap::new());
+                                }
+                            }
                             None => self.push_unresolved(&action_name, comp, path, depth, mode, group),
                         }
                     }
@@ -1701,7 +1726,7 @@ impl<'a> Engine<'a> {
             // the expressions to drop the handle prefix before solving.
             None => match self.resolve_handle(&action_name) {
                 Some((hcomp, hact)) => {
-                    let rewritten: Vec<Expr> = constraints
+                    let mut rewritten: Vec<Expr> = constraints
                         .iter()
                         .map(|e| strip_handle_prefix(e, &action_name))
                         .collect();
@@ -1710,6 +1735,7 @@ impl<'a> Engine<'a> {
                             if act.activity.is_some() {
                                 self.walk_action(&act, hcomp, depth, mode, group, false);
                             } else {
+                                rewritten.extend(lookahead::handle_constraints(&action_name, &act, bindings));
                                 self.record_step(
                                     &act,
                                     hcomp,
@@ -3616,6 +3642,19 @@ impl<'a> Engine<'a> {
             })
         }).or_else(|| {
             self.model.monitors.iter().find(|monitor| monitor.name == name && monitor.component.is_none())
+        }).or_else(|| {
+            // A package monitor may be imported by name or wildcard. A
+            // collision cannot choose a monitor by declaration order.
+            let imports = self.model.imports_for(scope);
+            let mut candidates = self.model.monitors.iter().filter(|m| {
+                m.name == name && m.component.as_ref().is_some_and(|pkg| {
+                    self.model.packages.contains(pkg) && imports.iter().any(|path| {
+                        path.rsplit_once("::").is_some_and(|(p, item)| p == pkg && (item == "*" || item == name))
+                    })
+                })
+            });
+            let candidate = candidates.next()?;
+            candidates.next().is_none().then_some(candidate)
         })
     }
 
@@ -4227,7 +4266,7 @@ impl<'a> Engine<'a> {
         }
 
         if self.goals.is_some() {
-            let mut env = Env::new(self.model);
+            let mut env = Env::for_action(self.model, action);
             env.seed = self.seed ^ self.steps.len() as u64;
             let hard = action.constraints.iter().map(|c| &c.expr);
             for expr in hard.chain(extra) {
@@ -4560,7 +4599,7 @@ fn collect_binds(activity: &Activity) -> Vec<(Path, Path)> {
                 ActivityStmt::Repeat { body, .. } | ActivityStmt::Foreach { body, .. } => {
                     walk(body, out)
                 }
-                ActivityStmt::Atomic(body) => walk(body, out),
+                ActivityStmt::Atomic(body) | ActivityStmt::Block(body) => walk(body, out),
                 ActivityStmt::If { then, els, .. } => {
                     walk(then, out);
                     if let Some(e) = els {

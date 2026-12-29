@@ -57,6 +57,7 @@ pub fn compile_pss(src: &str) -> PssResult<ir::Model> {
 pub fn compile_files(paths: &[String]) -> PssResult<ir::Model> {
     let mut items: Vec<ast::Item> = Vec::new();
     let mut covergroups: Vec<ast::Covergroup> = Vec::new();
+    let mut annotations = Vec::new();
     let mut monitors: Vec<ast::Monitor> = Vec::new();
     let mut functions: Vec<ast::Function> = Vec::new();
     let mut typedefs: std::collections::HashMap<String, ast::TypeRef> =
@@ -71,6 +72,10 @@ pub fn compile_files(paths: &[String]) -> PssResult<ir::Model> {
         items.extend(file.items);
         covergroups.extend(file.covergroups);
         monitors.extend(file.monitors);
+        annotations.extend(file.annotations.into_iter().map(|mut a| {
+            a.file = Some(path.clone());
+            a
+        }));
         functions.extend(file.functions);
         typedefs.extend(file.typedefs);
     }
@@ -78,6 +83,7 @@ pub fn compile_files(paths: &[String]) -> PssResult<ir::Model> {
         items,
         covergroups,
         monitors,
+        annotations,
         functions,
         typedefs,
     }).map_err(|mut e| {

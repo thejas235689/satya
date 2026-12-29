@@ -318,6 +318,7 @@ pub struct Package {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
+    Annotation(TypeDecl),
     Import(Path),
     Package(Package),
     Enum(EnumDecl),
@@ -335,7 +336,20 @@ pub enum Item {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct AnnotationUse {
+    pub ty: Path,
+    pub args: Vec<(String, Expr)>,
+    pub scope: Option<String>,
+    pub file: Option<String>,
+    pub line: usize,
+    pub col: usize,
+    /// Start of the annotated element, or None for a standalone annotation.
+    pub target: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct SourceFile {
+    pub annotations: Vec<AnnotationUse>,
     pub items: Vec<Item>,
     /// Covergroups declared anywhere in the file (PSS 18).
     pub covergroups: Vec<Covergroup>,
@@ -484,6 +498,8 @@ pub enum ActivityStmt {
         iter: Expr,
         body: Activity,
     },
+    /// A sequence block inherits the current scheduling mode.
+    Block(Activity),
     Atomic(Activity),
     /// `constraint <set>` inside an activity (LRM `activity_constraint_stmt`).
     Constraint(Expr),

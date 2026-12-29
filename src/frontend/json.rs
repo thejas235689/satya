@@ -56,6 +56,8 @@ pub fn model_from_json(src: &str) -> PssResult<Model> {
     let mut model = Model {
         covergroups: Vec::new(),
         monitors: Vec::new(),
+        annotations: Vec::new(),
+        annotation_types: HashMap::new(),
         functions: std::collections::HashMap::new(),
         constants: HashMap::new(),
         enums: HashMap::new(),

@@ -99,6 +99,15 @@ jobs:
           python -m pip install "z3-solver==4.15.4.0"
           python -m pip install --no-deps ./upstream-pss-corpus/checker
 
+      - name: Require the pinned upstream parser checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/pss_corpus_check.py upstream-pss-corpus target/release/satya | tee satya-parser.log
+          grep -Fq 'buckets that must parse: 97 passed, 0 failed' satya-parser.log
+          grep -Eq 'pathological +7 file.*7 correctly rejected +0 wrongly accepted' satya-parser.log
+          grep -Eq 'compliance +198 file.*198 parsed +0 failed' satya-parser.log
+
       - name: Require selected upstream runtime cases
         run: |
           python tools/pss_corpus_runtime_gate.py upstream-pss-corpus \

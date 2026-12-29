@@ -14,18 +14,20 @@ git clone --depth 1 https://github.com/psstools/pss-corpus
 python3 tools/pss_corpus_check.py pss-corpus ./target/release/satya
 ```
 
-The tool exits non-zero if any bucket misses its expectation, so it can gate CI.
+At the pinned revision below the parser accepts all 97 positive files and
+198 compliance source files and rejects all 7 pathological inputs. CI checks
+these exact counts. Parsing alone establishes no runtime behavior.
 
 ## Native runtime gate
 
-Satya's opt-in `run` command executes supported PSS bodies locally. The
-**External PSS runtime checks** CI job invokes the upstream checker against a
-fixed set of 20 instrumented models covering trace formatting, scalar fields,
-arithmetic, conditionals and loops. It passes their PSS sources,
-root and seed to Satya, gives the checker the native output unchanged, and
-requires exactly one passing run for each selected test. No parse-only result
-can satisfy this gate. The CI artifact includes the raw logs, JSON verdicts
-and HTML report.
+The **External PSS runtime checks** CI job requires 236 passing executions
+across 26 unmodified upstream models. The original 20 cases exercise traces,
+scalars, arithmetic, conditionals and loops. Six additional models use 216
+seeds to exercise related action handles, activity constraints, ordering,
+loop traversals and actions without a body. The checker compares the
+original tool output against the upstream model. The gate checks the exact
+model and seed pairs, including duplicates and omissions. CI archives the
+logs, JSON verdicts and HTML report.
 
 Reproduce that gate with Python 3.12 in a virtual environment and a built Satya
 binary:
@@ -59,7 +61,10 @@ language code, host calls, or parallel synchronization. In particular, the
 checker results do not establish integer-width propagation or full PSS
 procedure semantics. A failed invocation is never treated as `ok`.
 
-## Current result
+See the [full runtime matrix](RUNTIME_MATRIX.md) for all 1,279 seeded runs,
+including failures and unsupported constructs outside the CI selection.
+
+## Historical parser baseline for v0.75.0
 
 ```
   example2        39 file(s)   39 parsed   0 failed   [ok]

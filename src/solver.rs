@@ -8,7 +8,7 @@
 //! * membership (`in [lo..hi]`, `in {a, b, c}`),
 //! * conjunction (`&&`) and implication (`->`),
 //! * negation of a boolean field (`!x`),
-//! * enum values (solved as their variant index).
+//! * explicit and implicitly numbered enum values.
 //!
 //! Arithmetic repair handles common multi-variable constraints; when it cannot
 //! make a conjunction of numeric relations hold, a bounded finite-domain
@@ -545,6 +545,22 @@ impl<'a> Env<'a> {
         }
     }
 
+    pub(crate) fn for_action(model: &'a Model, action: &Action) -> Self {
+        let mut env = Self::new(model);
+        if let Some(owner) = &action.owner {
+            for (ty, names) in &model.enums {
+                if ty.split_once("::").is_some_and(|(scope, _)| scope == owner) {
+                    for name in names {
+                        if let Some(&value) = model.enum_values.get(&format!("{ty}::{name}")) {
+                            env.variants.insert(name.clone(), value);
+                        }
+                    }
+                }
+            }
+        }
+        env
+    }
+
     /// The bit width recorded for a `sizeof_s<T>` type argument, trying the
     /// name as written, then its leaf, so a package-qualified spelling finds
     /// the type registered under its leaf name.
@@ -923,6 +939,11 @@ fn type_nbits_at(model: &Model, dt: &crate::ir::DataType, depth: usize) -> Optio
             for f in &dt.fields {
                 let w = match f.bits {
                     Some(b) => b,
+                    None if matches!(f.type_name.as_str(), "int" | "integer" | "uint") => 32,
+                    None if matches!(f.type_name.as_str(), "bit" | "bool") => 1,
+                    None if f.type_name == "byte" => 8,
+                    None if f.type_name == "shortint" => 16,
+                    None if f.type_name == "longint" => 64,
                     None => {
                         match find_type(model, &f.type_name)
                             .and_then(|t| type_nbits_at(model, t, depth + 1))
@@ -933,7 +954,7 @@ fn type_nbits_at(model: &Model, dt: &crate::ir::DataType, depth: usize) -> Optio
                     }
                 };
                 let n = f.array.unwrap_or(1).max(1);
-                total += w * n;
+                total = total.checked_add(w.checked_mul(n)?)?;
             }
             Some(total)
         }
@@ -1229,7 +1250,7 @@ fn solve_impl(
     text: &BTreeMap<String, String>,
     allow_soft: bool,
 ) -> SolveReport {
-    let mut env = Env::new(model);
+    let mut env = Env::for_action(model, action);
     env.seed = seed;
     let mut vars = collect_variables(model, action);
     // A bound attribute is fixed: `exec pre_solve` assignments to non-random
@@ -3316,14 +3337,16 @@ fn expand_field(
             let vals: Vec<i64> = variants
                 .iter()
                 .enumerate()
-                .map(|(i, v)| model.enum_values.get(&format!("{}::{}", field.type_name.rsplit("::").next().unwrap(), v))
+                .map(|(i, v)| model.enum_values.get(&format!("{}::{}", field.type_name, v))
                     .or_else(|| model.enum_values.get(v)).copied().unwrap_or(i as i64))
                 .collect();
             let vmin = vals.iter().copied().min().unwrap_or(0);
             let vmax = vals.iter().copied().max().unwrap_or(0);
             let (lo, hi, allowed) = match fixed {
                 Some(_) => {
-                    let v = field.init.as_ref().and_then(|e| e.eval_const(&|n| model.enum_values.get(n)
+                    let v = field.init.as_ref().and_then(|e| e.eval_const(&|n| model.enum_values
+                        .get(&format!("{}::{}", field.type_name, n))
+                        .or_else(|| model.enum_values.get(n))
                         .or_else(|| model.constants.get(n)).copied()))
                         .unwrap_or_else(|| domain_default(model, field, (vmin, vmax), &vals));
                     (v, v, Some(vals))
@@ -3799,7 +3822,7 @@ fn collect_type_constraints(
 }
 
 /// Prefix relative references in a struct's constraints with the instance path.
-fn prefix_paths(
+pub(crate) fn prefix_paths(
     expr: &Expr,
     prefix: &str,
     locals: &HashSet<String>,

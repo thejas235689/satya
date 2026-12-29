@@ -12,6 +12,7 @@ use crate::lexer::{tokenize, TokKind, Token};
 pub struct Parser {
     toks: Vec<Token>,
     pos: usize,
+    annotations: Vec<AnnotationUse>,
     /// Covergroups declared so far (PSS 18).
     covergroups: Vec<Covergroup>,
     /// Monitors declared so far (PSS 19.1).
@@ -52,6 +53,7 @@ impl Parser {
             pos: 0,
             covergroups: Vec::new(),
             monitors: Vec::new(),
+            annotations: Vec::new(),
             typedefs: std::collections::HashMap::new(),
             pending_forall: None,
             functions: Vec::new(),
@@ -91,6 +93,7 @@ impl Parser {
         let typedefs = self.typedefs.clone();
         let functions = self.functions.len();
         let covergroups = self.covergroups.len();
+        let annotations = self.annotations.len();
         let monitors = self.monitors.len();
         self.compile_enabled = false;
         let result = parse(self);
@@ -99,6 +102,7 @@ impl Parser {
         self.typedefs = typedefs;
         self.functions.truncate(functions);
         self.covergroups.truncate(covergroups);
+        self.annotations.truncate(annotations);
         self.monitors.truncate(monitors);
         result
     }
@@ -348,6 +352,7 @@ impl Parser {
             items,
             covergroups: std::mem::take(&mut self.covergroups),
             monitors: std::mem::take(&mut self.monitors),
+            annotations: std::mem::take(&mut self.annotations),
             functions: std::mem::take(&mut self.functions),
             typedefs: self.typedefs.clone(),
         };
@@ -537,6 +542,10 @@ impl Parser {
     fn parse_items(&mut self, top: bool) -> PssResult<Vec<Item>> {
         let mut items = Vec::new();
         while !self.at_eof() && !self.at_punct("}") {
+            if self.at_punct("@") {
+                self.annotation_use()?;
+                continue;
+            }
             if self.eat_punct(";") {
                 continue;
             }
@@ -604,7 +613,65 @@ impl Parser {
         Ok(items)
     }
 
+    // Keep annotation metadata separate from executable statements. A
+    // standalone annotation must not consume the action immediately after it.
+    fn annotation_use(&mut self) -> PssResult<bool> {
+        let (line, col) = (self.peek().line, self.peek().col);
+        self.expect_punct("@")?;
+        let ty = self.parse_scoped_path()?;
+        if ty.segments.iter().any(|s| s == "*") {
+            return self.err("expected annotation type name");
+        }
+        let mut args = Vec::new();
+        if self.eat_punct("{") {
+            while !self.at_punct("}") {
+                self.expect_punct(".")?;
+                let name = self.expect_ident()?;
+                if args.iter().any(|(n, _)| n == &name) {
+                    return self.err(format!("duplicate annotation argument {name}"));
+                }
+                self.expect_punct("=")?;
+                args.push((name, self.parse_expr(0)?));
+                if !self.eat_punct(",") {
+                    break;
+                }
+            }
+            self.expect_punct("}")?;
+        }
+        let standalone = self.eat_punct(";");
+        if !standalone && (self.at_eof() || self.at_punct("}")) {
+            return self.err("missing annotated element");
+        }
+        self.annotations.push(AnnotationUse {
+            ty, args, scope: self.scope.clone(), file: None, line, col,
+            target: (!standalone).then(|| (self.peek().line, self.peek().col)),
+        });
+        Ok(standalone)
+    }
+
     fn parse_item(&mut self, top: bool) -> PssResult<Item> {
+        if self.at_ident("annotation") {
+            return Ok(Item::Annotation(self.parse_type_decl(false)?));
+        }
+        // Reusable coverage types live in declaration scopes as well as
+        // components. Keep them available for positional and named port maps.
+        if self.at_ident("covergroup") {
+            let cg = self.parse_covergroup()?;
+            self.declare(&cg.name);
+            self.covergroups.push(cg);
+            return Ok(Item::Raw("covergroup".into()));
+        }
+        if self.at_ident("monitor") {
+            let monitor = self.parse_monitor()?;
+            self.declare(&monitor.name);
+            self.monitors.push(monitor);
+            return Ok(Item::Raw("monitor".into()));
+        }
+        if self.at_ident("solve") && self.peek_at(1).is_ident("function") {
+            self.bump();
+            self.parse_function()?;
+            return Ok(Item::Raw("solve function".into()));
+        }
         // `pure component` / `pure action`.
         if self.at_ident("pure") {
             self.bump();
@@ -958,6 +1025,10 @@ impl Parser {
         let mut constraints = Vec::new();
         self.expect_punct("{")?;
         while !self.at_punct("}") && !self.at_eof() {
+            if self.at_punct("@") {
+                self.annotation_use()?;
+                continue;
+            }
             if self.eat_punct(";") {
                 continue;
             }
@@ -1000,8 +1071,8 @@ impl Parser {
                 continue;
             }
             // Otherwise: a member declaration.
-            if let Some(m) = self.try_parse_member()? {
-                members.push(m);
+            if let Some(group) = self.try_parse_members()? {
+                members.extend(group);
             } else {
                 self.skip_to_semicolon();
             }
@@ -1030,7 +1101,7 @@ impl Parser {
 
     // ---- members -------------------------------------------------------
 
-    fn try_parse_member(&mut self) -> PssResult<Option<Member>> {
+    fn try_parse_members(&mut self) -> PssResult<Option<Vec<Member>>> {
         // `reg <type> NAME;` / `reg <type> NAME[N];` — a register declaration
         // (PSS 24.7). Without this, `reg` is read as a type name and the real
         // type becomes the member name, so `reg bit[31:0] R;` failed on the `:`
@@ -1049,7 +1120,7 @@ impl Parser {
                 None
             };
             self.eat_punct(";");
-            return Ok(Some(Member {
+            return Ok(Some(vec![Member {
                 kind: MemberKind::Plain,
                 is_static: false,
                 ty,
@@ -1058,7 +1129,7 @@ impl Parser {
                 args: Vec::new(),
                 init: None,
                 inline_constraint: None,
-            }));
+            }]));
         }
 
         let mut kind = MemberKind::Plain;
@@ -1105,10 +1176,32 @@ impl Parser {
             inline = Some(rng);
         }
 
-        let name = match &self.peek().kind {
-            TokKind::Ident(_) => self.expect_ident()?,
-            _ => return Ok(None),
-        };
+        if !matches!(&self.peek().kind, TokKind::Ident(_)) {
+            return Ok(None);
+        }
+        // A shared type and domain can introduce several independent fields,
+        // each with its own dimensions, initial value or coverage port map.
+        let mut members = Vec::new();
+        loop {
+            members.push(self.parse_declarator(kind, is_static, &ty, inline.clone())?);
+            if !self.eat_punct(",") {
+                break;
+            }
+        }
+        if !self.eat_punct(";") {
+            self.skip_to_semicolon();
+        }
+        Ok(Some(members))
+    }
+
+    fn parse_declarator(
+        &mut self,
+        kind: MemberKind,
+        is_static: bool,
+        ty: &TypeRef,
+        mut inline: Option<Expr>,
+    ) -> PssResult<Member> {
+        let name = self.expect_ident()?;
         const RESERVED: [&str; 16] = [
             "action", "component", "package", "struct", "enum", "exec", "activity",
             "constraint", "monitor", "covergroup", "extend", "typedef", "function",
@@ -1193,11 +1286,6 @@ impl Parser {
             self.skip_braced()?;
         }
 
-        if !self.eat_punct(";") {
-            // Declaration without a semicolon (e.g. an instance list): recover.
-            self.skip_to_semicolon();
-        }
-
         if kind == MemberKind::Rand && matches!(ty.name().as_str(),
             "float32" | "float64" | "chandle" | "map" | "set") {
             return self.err(&format!("{} is not randomizable", ty.name()));
@@ -1211,16 +1299,16 @@ impl Parser {
         }
         let inline_constraint = inline.map(|rng| rhs_into_in(Expr::Path(Path::simple(name.clone())), rng));
 
-        Ok(Some(Member {
+        Ok(Member {
             kind,
-            ty,
+            ty: ty.clone(),
             name,
             inline_constraint,
             array,
             init,
             is_static,
             args,
-        }))
+        })
     }
 
     /// Parse a bit-range suffix `[N]` or `[msb:lsb]`; returns a width
@@ -2415,6 +2503,10 @@ impl Parser {
     fn parse_comp_body(&mut self) -> PssResult<Vec<CompItem>> {
         let mut items = Vec::new();
         while !self.at_punct("}") && !self.at_eof() {
+            if self.at_punct("@") {
+                self.annotation_use()?;
+                continue;
+            }
             if self.eat_punct(";") {
                 continue;
             }
@@ -2437,7 +2529,8 @@ impl Parser {
                 items.extend(self.parse_bind()?.into_iter().map(CompItem::Bind));
                 continue;
             }
-            items.push(self.parse_comp_item()?);
+            let item = self.parse_comp_item(&mut items)?;
+            items.push(item);
         }
         Ok(items)
     }
@@ -2505,7 +2598,7 @@ impl Parser {
         Ok(())
     }
 
-    fn parse_comp_item(&mut self) -> PssResult<CompItem> {
+    fn parse_comp_item(&mut self, items: &mut Vec<CompItem>) -> PssResult<CompItem> {
         // `extend action X { ... }` inside a body (20.5).
         if self.at_ident("extend") {
             let save = self.pos;
@@ -2648,8 +2741,10 @@ impl Parser {
             return Ok(CompItem::Raw("compile".into()));
         }
         // A data member or a sub-component instance.
-        if let Some(m) = self.try_parse_member()? {
-            return Ok(CompItem::Member(m));
+        if let Some(mut group) = self.try_parse_members()? {
+            let last = group.pop().expect("a member list is nonempty");
+            items.extend(group.into_iter().map(CompItem::Member));
+            return Ok(CompItem::Member(last));
         }
         self.skip_to_semicolon();
         Ok(CompItem::Raw("member".into()))
@@ -2789,6 +2884,10 @@ impl Parser {
     /// directive (PSS 22.3).
     fn parse_action_body(&mut self, body: &mut ActionBody) -> PssResult<()> {
         while !self.at_punct("}") && !self.at_eof() {
+            if self.at_punct("@") {
+                self.annotation_use()?;
+                continue;
+            }
             if self.eat_punct(";") {
                 continue;
             }
@@ -2879,8 +2978,8 @@ impl Parser {
                     ));
                 }
             }
-            if let Some(m) = self.try_parse_member()? {
-                body.members.push(m);
+            if let Some(group) = self.try_parse_members()? {
+                body.members.extend(group);
             } else {
                 self.skip_to_semicolon();
             }
@@ -3022,6 +3121,11 @@ impl Parser {
     }
 
     fn parse_activity_stmt(&mut self) -> PssResult<Option<ActivityStmt>> {
+        while self.at_punct("@") {
+            if self.annotation_use()? {
+                return Ok(None);
+            }
+        }
         // Optional label: `label : stmt`
         if let TokKind::Ident(id) = &self.peek().kind {
             let keyword = is_activity_keyword(id);
@@ -3069,7 +3173,7 @@ impl Parser {
         if self.at_ident("sequence") {
             self.bump();
             let body = self.parse_activity_block()?;
-            return Ok(Some(ActivityStmt::Atomic(body)));
+            return Ok(Some(ActivityStmt::Block(body)));
         }
         if self.at_ident("replicate") {
             self.bump();
@@ -3447,7 +3551,7 @@ impl Parser {
             if s.len() == 1 {
                 return Ok(Some(s.into_iter().next().unwrap()));
             }
-            return Ok(Some(ActivityStmt::Atomic(Activity::Sequence(s))));
+            return Ok(Some(ActivityStmt::Block(Activity::Sequence(s))));
         }
         if self.at_ident("while") || self.at_ident("foreach") || self.at_ident("async") {
             self.bump();
@@ -3942,38 +4046,20 @@ impl Parser {
                 Ok(Expr::Str(s))
             }
             TokKind::Ident(id) => {
-                // `sizeof_s<T>::nbits` / `::nbytes` (PSS 24.10.2).
+                // Sized scalars and arrays must use the ordinary type parser,
+                // including its handling of adjacent closing angle brackets.
                 if id == "sizeof_s" && self.peek_at(1).is_punct("<") {
-                    // `sizeof_s<T>::nbits` / `::nbytes` (PSS 24.10.2). The type
-                    // argument is read directly, since it sits inside `<>`.
                     self.bump();
                     self.bump();
-                    let mut name = self.expect_ident()?;
-                    // A qualified type name may use `::`.
-                    loop {
-                        if self.eat_punct("::") || self.eat_punct(":") {
-                            match self.expect_ident() {
-                                Ok(more) => {
-                                    name.push_str("::");
-                                    name.push_str(&more);
-                                }
-                                Err(_) => break,
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-                    self.expect_punct(">")?;
-                    // `::nbits` — `::` is one token.
-                    if !self.eat_punct("::") {
-                        self.eat_punct(":");
-                        self.eat_punct(":");
-                    }
-                    let field = self.expect_ident()?;
-                    return Ok(Expr::Sizeof {
-                        ty: name,
-                        bits: field != "nbytes",
-                    });
+                    let ty = self.parse_type_ref()?;
+                    if !self.eat_gt() { return self.err("expected > after sizeof_s type"); }
+                    self.expect_punct("::")?;
+                    let bits = match self.expect_ident()?.as_str() {
+                        "nbits" => true,
+                        "nbytes" => false,
+                        _ => return self.err("expected nbits or nbytes after sizeof_s"),
+                    };
+                    return size_expression(ty, bits);
                 }
                 if id == "true" {
                     self.bump();
@@ -4448,6 +4534,25 @@ fn bin_prec(op: &str) -> Option<u8> {
         "**" => 12,
         _ => return None,
     })
+}
+
+// Retain symbolic widths until constants and packed layout are known.
+// Round once for an array, after multiplying by the element count.
+fn size_expression(mut ty: TypeRef, bits: bool) -> PssResult<Expr> {
+    let n = if ty.name() == "array" {
+        if ty.template_args.len() != 1 || ty.const_args.len() != 1 {
+            return Err(PssError::plain("sizeof_s array requires an element type and constant size"));
+        }
+        Expr::Binary("*".into(), Box::new(size_expression(ty.template_args.remove(0), true)?),
+                     Box::new(ty.const_args.remove(0)))
+    } else if let Some(width) = ty.width {
+        *width
+    } else {
+        return Ok(Expr::Sizeof { ty: ty.path.to_string(), bits });
+    };
+    if bits { return Ok(n); }
+    let rounded = Expr::Binary("+".into(), Box::new(n), Box::new(Expr::Int(7)));
+    Ok(Expr::Binary("/".into(), Box::new(rounded), Box::new(Expr::Int(8))))
 }
 
 fn rhs_into_in(lhs: Expr, rhs: Expr) -> Expr {

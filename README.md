@@ -1,181 +1,192 @@
 # Satya
 
-**A portable test-stimulus engine, written in Rust.**
+Satya reads a Portable Test and Stimulus (PSS) model, solves its constraints and
+generates tests for C, SystemVerilog/UVM and other targets. It implements a
+[documented subset of PSS 3.1](docs/FEATURE_PROOF_SCOPE.md). Full standard
+compliance and production DUT coverage remain unverified.
 
-Satya reads a PSS (Portable Test and Stimulus) model, solves its constraints,
-schedules the scenario described by its activity graph, and emits that scenario
-through one of several backends — UVM/SystemVerilog stimulus, a portable JSON
-description, or a human-readable trace.
+[Run a model](#run-a-model) · [Generate files](#generate-files) ·
+[Run a threaded C campaign](#run-a-threaded-c-campaign) ·
+[Run the UVM testbench](#run-the-uvm-testbench) ·
+[Run regressions](#run-regressions) · [Troubleshooting](#troubleshooting)
 
-It implements, in one engine, the two roles PSS tooling plays in a verification
-flow:
+## Build and run on Linux
 
-* a **system-level scenario engine** that coordinates stimulus across a
-  component tree (the "Perspec-style" role), and
-* a **sequence generator** whose UVM output is just one of several backends
-  (the "InFact-style" role).
+Use Bash, Git and a current stable [Rust toolchain](https://rustup.rs/).
+The Rust CLI uses only the standard library. The examples below also use a
+C compiler with POSIX threads and Python 3.9 or newer. UVM is optional.
 
-Because the solved scenario is backend-agnostic, the same model can drive
-simulation, emulation or post-silicon bring-up without changing the model.
+For a fresh checkout, start here. If you already have the campaign branch,
+go to the next block from the repository root.
 
----
+```bash
+git clone https://github.com/thejas235689/satya.git
+cd satya
+# Use the feature branch while the campaign command is awaiting merge.
+if [ ! -f examples/campaign/dma.psf ]; then
+    git switch --track origin/work/portable-stimulus-campaigns
+fi
+```
 
-## Portable test campaigns
+Build once and run the built-in demo. Keep the same terminal open for the
+following sections. The PATH setting applies only to this shell.
 
-[Build and run a test campaign](docs/CAMPAIGNS.md) using the
-[reusable DMA library](examples/campaign/dma_lib.pss). The same model drives a
-POSIX C harness, UVM sequencers and a JSON replay plan. The generator samples
-the model, directs the solver to missing values and crosses them with launch
-offsets. The generated coverage tool validates host traces and can rerun holes.
-
-```sh
+```bash
 cargo build --locked --release
-target/release/satya campaign examples/campaign/dma.psf \
+export PATH="$PWD/target/release:$PATH"
+satya help
+satya demo
+satya backends
+```
+
+## Run a model
+
+```bash
+satya parse examples/campaign/dma.psf
+satya check examples/campaign/dma.psf
+satya solve examples/campaign/dma.psf --action test --seed 7
+satya run examples/native_smoke.pss --action test --seed 7
+```
+
+| Command | What to look for |
+|---|---|
+| `parse` | Four actions under the `pss_top` component |
+| `check` | Successful parsing and conversion to Satya's internal model |
+| `solve` | Four concrete steps, zero warnings and two parallel transfers using different channels |
+| `run` | The separate sequential example executes its portable `exec body` and prints `transfer beats=6 bytes=24` with seed 7 |
+
+To run your own model, replace the path and `test` with the root action shown
+by `satya parse`. Inputs can be a `.pss` source, a `.psf` project, multiple
+PSS sources or a [Satya JSON model](#json-model-schema). For example, these
+two sources are the complete two-channel project.
+
+```bash
+satya solve examples/campaign/dma_lib.pss examples/campaign/two_channel.pss --action test --seed 7
+```
+
+## Generate files
+
+Each invocation below uses the same model, action and seed. Make a fresh output
+directory so a new run cannot reuse old coverage logs.
+
+```bash
+OUT="$(mktemp -d "$PWD/target/satya.XXXXXX")"
+echo "$OUT"
+MODEL=examples/campaign/dma.psf
+satya gen "$MODEL" --action test --seed 7 --backend uvm   -o "$OUT/sequences.sv"
+satya gen "$MODEL" --action test --seed 7 --backend c     -o "$OUT/scenario.c"
+satya gen "$MODEL" --action test --seed 7 --backend json  -o "$OUT/scenario.json"
+satya gen "$MODEL" --action test --seed 7 --backend trace -o "$OUT/trace.txt"
+satya gen "$MODEL" --action test --seed 7 --backend fw    -o "$OUT/firmware.md"
+satya gen "$MODEL" --action test --seed 7 --backend bench -o "$OUT/bench.py"
+cc -std=c11 "$OUT/scenario.c" -o "$OUT/scenario"
+"$OUT/scenario"
+```
+
+The single-scenario C harness prints `Satya: scenario complete (4 steps)`.
+It runs steps serially. Use the following campaign for concurrent execution.
+
+## Run a threaded C campaign
+
+This example uses the [DMA action library](examples/campaign/dma_lib.pss)
+and a [host driver](examples/campaign/dma_host.c) that copies and checks
+data in memory. Run the entire block again to create another independent suite.
+
+```bash
+WORK="$(mktemp -d "$PWD/target/dma.XXXXXX")"
+D="$WORK/suite"
+echo "$D"
+satya campaign examples/campaign/dma.psf --action test \
   --axis move_dma.beats=bins --axis move_dma.write_en=edges \
-  --skew-us -2,0,2 -o target/dma-suite
+  --skew-us -2,0,2 --seed 1 --tries 4 -o "$D"
+cc -std=c11 -Wall -Wextra -Werror -pthread -I"$D" \
+  "$D/campaign.c" examples/campaign/dma_host.c -o "$D/run"
+"$D/run" > "$D/events.jsonl"
+python3 "$D/coverage.py" "$D/manifest.json" "$D/events.jsonl" -o "$D/results"
 ```
 
-This example plans 24 cases. See the [guide](docs/CAMPAIGNS.md) to compile the
-host adapter, run the UVM testbench, and distinguish planned cases from
-observed completions. The campaign command has a narrower input scope than
-general scenario generation.
+Expect **24/24 cases completed, 0 pending, 0 unfilled** from four burst
+lengths, two directions and three launch offsets. Inspect `manifest.json` for
+the test plan, `events.jsonl` for timestamps and driver results, and
+`results/coverage.json` for completed and pending IDs. On Linux, add
+`-DSATYA_PIN_CORES` to the compiler command to pin workers to distinct
+logical CPUs when at least two are available.
 
-### Reading the verification results
-
-The [162-check proof suite](docs/FEATURE_PROOF_SCOPE.md) tests specific
-behaviors, including required diagnostics. The [130 PSS 3.1 examples](examples/pss31/checks/README.md)
-require 117 matches and 13 expected rejections. The separate
-[campaign tests](tests/campaign/) exercise runtime behavior.
-These checks cover selected parts of PSS 3.1.
-
-Older counts in [the feature audit](docs/FEATURE-AUDIT.md) and
-[the feature matrix](docs/FEATURES.md) refer to earlier releases. See the
-[proof scope](docs/FEATURE_PROOF_SCOPE.md) for changes in how the rows are tested.
-
----
-
-> **Note — Satya does not replace any commercial tool.**
-> It is an independent, open-source implementation, not a substitute for a
-> commercial PSS product. Tools such as Cadence Perspec and Siemens InFact are
-> mature, vendor-supported, production-validated environments with capabilities
-> Satya does not have: full language coverage, coverage closure, integration with
-> established verification flows, and commercial support. Satya implements a
-> **documented subset** of the standard (see [`docs/SEMANTICS.md`](docs/SEMANTICS.md))
-> and exists to explore the space and to serve as a small, readable reference.
-> For production stimulus generation, use a commercial tool.
->
-> Satya is not affiliated with, endorsed by, sponsored by, or derived from
-> Cadence, Siemens, or any other EDA vendor. Product names are the trademarks of
-> their respective owners and are used here only to describe the category of
-> tooling. See [`NOTICE.md`](NOTICE.md).
-
----
-
-## Getting it
-
-Prebuilt binaries are attached to each [release](https://github.com/thejas235689/satya/releases/latest).
-The alias below always resolves to the newest build:
+### Replay one case and fill missing cases
 
 ```bash
-curl -LO https://github.com/thejas235689/satya/releases/latest/download/satya-x86_64-linux.tar.gz
-tar -xzf satya-x86_64-linux.tar.gz && cd satya-x86_64-linux
-./satya demo
+"$D/run" 7 > "$D/case7.jsonl"
+python3 "$D/coverage.py" "$D/manifest.json" "$D/case7.jsonl" \
+  --fill "$D/run" --timeout 30 -o "$D/replay"
 ```
 
-Each release also carries a version-named archive (for example
-`satya-v0.12.0-x86_64-linux.tar.gz`) with a matching `.sha256`, if you need to
-pin a specific version.
-
-Or build from source (no dependencies beyond Rust):
+This keeps case 7 and runs the other 23 cases. For a single-channel IP
+derivative, reuse the same actions with a different project and omit the skew.
 
 ```bash
-cargo build --release && cargo test
+satya campaign examples/campaign/ip.psf --action test \
+  --axis move_dma.beats=bins --axis move_dma.write_en=edges -o "$WORK/ip"
 ```
 
-## Quick start
+The IP project produces eight cases. See the [campaign guide](docs/CAMPAIGNS.md)
+for per-channel goals, solver limits, timing and target integration.
+
+## Run the UVM testbench
+
+The [two-channel testbench](tests/campaign/uvm_tb.sv) exercises two sequencers
+and drivers. It checks transfer values, launch spacing, overlap and completion.
+Use a Linux system with Python 3.12, `venv`, Make and a C++ compiler to
+reproduce the CI setup. This block installs Verilator in an isolated directory.
 
 ```bash
-# Run the built-in demo end-to-end (no files needed)
-cargo run -- demo
-
-# Parse a model and print a summary
-cargo run -- parse examples/demo.pss
-
-# Solve the scenario and print an execution trace
-cargo run -- solve examples/demo.pss --action test
-
-# Generate UVM/SystemVerilog sequences
-cargo run -- gen examples/demo.pss --backend uvm -o demo_sequences.sv
-
-# Generate the other realizations of the same model
-cargo run -- gen examples/demo.pss --backend c     -o scenario.c      # native C
-cargo run -- gen examples/demo.pss --backend fw    -o fw_reference.md # firmware docs + header
-cargo run -- gen examples/demo.pss --backend bench -o bench_seq.py   # post-silicon sequence
-cargo run -- gen examples/demo.pss --backend json  -o scenario.json  # portable JSON
-
-# List the available backends
-cargo run -- backends
-
-# The single-file walkthrough
-cargo run --example pss_mini
+SIM="$(mktemp -d "$PWD/target/uvm.XXXXXX")"
+python3.12 -m venv "$SIM/venv"
+"$SIM/venv/bin/python" -m pip install "verilator==5.54.0"
+git clone https://github.com/accellera-official/uvm-core.git "$SIM/uvm-core"
+git -C "$SIM/uvm-core" checkout --detach 78c06547a2a0a29b3dc9dcafae62b75b2ff61544
+UVM_SRC="$SIM/uvm-core/src" VERILATOR="$SIM/venv/bin/verilator-cli" \
+  SATYA_BIN="$PWD/target/release/satya" bash tests/campaign/uvm.sh
 ```
 
-Satya has **no third-party dependencies** — it builds with the Rust standard
-library alone (Rust 1.70+; developed against 1.98).
+Look for `CAMPAIGN_PASS`, zero UVM errors and fatals, and
+`48 UVM transactions match the JSON manifest`. This configuration uses
+`UVM_NO_DPI` and disables component-name checks. The example checks stimulus
+delivery with a testbench. Connect your own DUT and scoreboard for RTL coverage.
+
+## Run regressions
 
 ```bash
-cargo build --release
-cargo test
+cargo test --locked
+export SATYA_BIN="$PWD/target/release/satya"
+python3 tests/campaign/run.py
+sh tests/feature_proof/run_all.sh "$SATYA_BIN"
+python3 examples/pss31/checks/run.py --satya "$SATYA_BIN" \
+  --out "$(mktemp -d "$PWD/target/pss31.XXXXXX")/evidence"
 ```
 
----
+The [feature checks](docs/FEATURE_PROOF_SCOPE.md) require 162 passes. The
+[130 model checks](examples/pss31/checks/README.md) expect 117 matches and
+13 deliberate rejections. See [upstream checks](docs/CORPUS.md) for the
+separate parser and native runtime commands. The [full runtime matrix](docs/RUNTIME_MATRIX.md)
+includes failures and unsupported cases outside the 236 selected CI runs.
 
-## Command-line interface
+## Troubleshooting
 
-```
-satya <command> [options]
+| Symptom | Action |
+|---|---|
+| `satya: command not found` | From the repository root run `export PATH="$PWD/target/release:$PATH"` again, or use `./target/release/satya help`. |
+| Missing `campaign` command | Check `git branch --show-current` and `command -v satya`. Rebuild the checkout containing `examples/campaign/dma.psf`. Older [release binaries](https://github.com/thejas235689/satya/releases) may lack this command. |
+| Output directory already exists | Repeat the `mktemp` step. The campaign generator creates the final suite directory itself. |
+| Unfilled goals | Read `unfilled` in the manifest. Check the domain, constraints and occurrence numbers. Increase `--tries` for a wider seed search. |
+| `runtime unsupported` | Check the native interpreter's [limits](#limitations). Use `solve` to inspect scheduling or a supported campaign adapter to execute concurrent tests. |
 
-  parse <model>            Parse a model and print a summary
-  check <model>            Parse a model and report diagnostics
-  solve <model>            Solve the scenario and print an execution trace
-  gen <model>              Generate output with a backend
-  campaign <model> -o DIR  Build a portable C, UVM and JSON test suite
-  backends                 List available backends
-  demo                     Run the built-in demo model end-to-end
-
-Options
-  --action <name>          Root action to execute (default: `test`, else first)
-  --seed <n>               Solver seed (default: 1)
-  --backend <name>         Backend for `gen` (uvm | c | fw | bench | json | trace)
-  -o, --out <file>         Write output to a file instead of stdout
-  --top-sequence <name>    Class name for the UVM top sequence
-```
-
-A model is either a `.pss` file (PSS v3.1 subset), a `.json` file using the
-schema below, or a `.psf` project file listing `-pss` entries. Several model
-files may be given at once and are compiled together:
-
-```bash
-satya parse examples/3_ip.psf
-satya solve file_a.pss file_b.pss --action test
-```
-
----
+Satya is an independent open-source project. See [NOTICE.md](NOTICE.md)
+for attribution and [the design notes](docs/DESIGN.md) for implementation details.
 
 ## How it works
 
-```
- .pss  ─┐
-        ├─► frontend ─► AST ─► IR (component tree) ─► constraint solver
- .json ─┘                                              │
-                                                       ▼
-                                              scenario engine (scheduler)
-                                                       │
-                              ┌────────────────────────┼────────────────────────┐
-                              ▼                        ▼                        ▼
-                        uvm backend             json backend            trace backend
-                    (SystemVerilog/UVM)      (portable scenario)      (human-readable)
-```
+Satya parses the input into an abstract syntax tree, lowers it into the
+component model, then solves and schedules actions for the selected backend.
 
 | Stage | Module | Responsibility |
 |-------|--------|----------------|
@@ -230,10 +241,12 @@ shared community [PSS corpus](https://github.com/psstools/pss-corpus).
 Satya parses a substantial, pragmatic subset of PSS v3.1. Constructs it
 understands:
 
-* `package` / `import` (`pkg::*`) — parsed, but `import` does not currently
-  affect name resolution (audit row 82)
-* `enum` declarations and `extend enum` — an explicit variant value is not
-  honoured; a variant solves to its position (audit row 11)
+* Packages, wildcard imports and selected named imports, including reusable
+  coverage declarations and imported monitors
+* Explicit enum values and extensions, including component enum names shared
+  with unrelated package enums
+* Annotation types and uses retained in the Rust model as source metadata
+* Sized scalars, arrays and supported packed structures in `sizeof_s`
 * `struct` / `resource` / `buffer` / `state` with inheritance, template
   parameters and `extend`
 * `component` with sub-component instances, `extend component`
@@ -274,7 +287,7 @@ in this historical list refer to the earlier audit. Consult the current
 
 Constructs outside the modelled subset are *accepted but skipped*, so a real
 `.pss` file still parses and its modelled parts remain usable: raw `exec`
-bodies (SystemVerilog), `task`/`covergroup` bodies, `symbol` declarations,
+bodies (SystemVerilog), unsupported task and coverage options,
 `match` arms outside the exact-value braced form, and `super`. Skipped
 constructs are noted in the verification report and the design document.
 
@@ -290,7 +303,7 @@ The solver handles the constraints that dominate real models:
 | Conjunction | `a == b && c <= 10` |
 | Implication | `a == 1 -> b == 2` |
 | Boolean negation | `!state.initial` |
-| Enum values | solved as their variant index |
+| Enum values | explicit constants and implicit increments |
 | Arithmetic on one unknown | `x + y == 100`, `y * 2 == z` (single-unknown inversion) |
 
 Arithmetic relations are solved by a repair pass that inverts a single unknown
@@ -377,11 +390,12 @@ println!("{}", sv);
 Satya is a working engine, not a certified PSS implementation, and it does not
 replace any commercial tool — see [`NOTICE.md`](NOTICE.md). Known limits:
 
-* **Name resolution is qualified, but not scope-checked.** `pkg::name` and
-  `Component::action` references resolve, and types that collide across packages
-  are kept distinct, but imports are not used to disambiguate an unqualified
-  leaf reference — such a name is flagged as ambiguous and the first
-  declaration wins.
+* **Name resolution is partial.** Use qualified names for cross-package
+  references. Some declarations still use a single leaf-name index, including
+  covergroup types. Give reusable types distinct names across projects.
+* **Annotation handling preserves metadata.** Applications record argument
+  expressions and source positions. Complete annotation type checks and
+  enforcement of solve and target platform boundaries remain open.
 * **No automatic foreign solve bindings.** A direct solve-time call to a
   declared foreign prototype, imported class method, or target-template
   function is reported as unavailable. The affected leaf action has no
@@ -399,15 +413,10 @@ replace any commercial tool — see [`NOTICE.md`](NOTICE.md). Known limits:
   refused and reported. Concurrent lockers on a multi-instance pool now get
   **distinct** instances (0 and 1 on a 4-instance pool) and do not contend
   (rows 49, 50 — fixed in 0.69.0, verified on 0.75.0).
-* **`compile if` takes the primary branch**, but declarations from the enabled
-  branch are lost when the statement is nested, at package scope, or inside an
-  action body (audit row 103).
-* **`task` bodies, `covergroup`s and `symbol` declarations are accepted but not
-  executed** — a `symbol` expands to nothing (row 43). `typedef` *is*
-  implemented (row 17). Functions resolve when called unqualified **and**
-  package-qualified (`fn_p::sum10(4,2)` is 42), but a bodyless prototype
-  declared before the definition wins and both call forms silently return 0
-  (row 84).
+* **Coverage has a defined scope.** Supported action instances of covergroups
+  sample positional and named ports. Use the [campaign guide](docs/CAMPAIGNS.md)
+  for the subset that can drive generation. Model samples alone cannot
+  establish DUT coverage.
 * **Native `exec body` execution is opt-in and partial.** Use
   `satya run model.pss --action pss_top::A --seed 1` to execute supported
   procedural bodies. Ordinary solve and generation do not execute them.

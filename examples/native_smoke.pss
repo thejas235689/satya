@@ -1,0 +1,13 @@
+// Execute this sequential, language-neutral body with "satya run".
+import std_pkg::*;
+
+component pss_top {
+    action test {
+        rand bit[8] beats;
+        constraint { beats in [1..16]; }
+        exec body {
+            int bytes = beats * 4;
+            message(NONE, "transfer beats=%u bytes=%d", beats, bytes);
+        }
+    }
+}
