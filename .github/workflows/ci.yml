@@ -136,3 +136,32 @@ jobs:
         env:
           VERILATOR: verilator-cli
         run: UVM_SRC="$PWD/uvm-core/src" bash tests/campaign/uvm.sh
+
+  campaign-rtl-observed:
+    name: Independent DMA RTL observed coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Satya and install Verilator
+        run: |
+          cargo build --locked --release
+          python -m pip install "verilator==5.54.0"
+      - name: Simulate DMA RTL and require observed coverage, negative checks and replay
+        env:
+          VERILATOR: verilator-cli
+        run: bash tests/campaign/rtl.sh target/dma-rtl-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dma-rtl-observed-evidence
+          path: |
+            target/dma-rtl-evidence/*.json
+            target/dma-rtl-evidence/*.txt
+            target/dma-rtl-evidence/build.log
+            target/dma-rtl-evidence/suite/manifest.json
+          if-no-files-found: warn
