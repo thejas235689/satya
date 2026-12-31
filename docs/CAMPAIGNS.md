@@ -160,3 +160,31 @@ The [feature proof](FEATURE_PROOF_SCOPE.md), [model checks](../examples/pss31/ch
 and [target runtime limitations](../examples/pss31/README.md) document the
 remaining scope. Full PSS compliance, all possible interleavings, external
 engine throughput and production DUT coverage remain unverified.
+
+## Independent DMA RTL coverage regression
+
+Run the reference RTL simulation separately from the UVM request-delivery
+demonstration. The synthesizable two-lane DUT has two memory banks per lane
+and copies 1, 2, 15 or 16 words in either direction.
+
+```bash
+cargo build --locked --release
+python3 -m pip install "verilator==5.54.0"
+VERILATOR=verilator-cli bash tests/campaign/rtl.sh target/dma-rtl-evidence
+```
+
+The monitor samples actual DUT beat and completion pins, and reads back all
+32 words per lane, including untouched words. The independent Python
+scoreboard compares those observations with the campaign manifest.
+Coverage credit requires both lanes to pass data, address, order, completion,
+readback and measured skew checks. The denominator is fixed at 24
+(4 lengths × 2 directions × 3 launch spacings, measured in simulation cycles),
+with 48 verified lane transfers. The negative test removes a case and corrupts
+a memory record, requiring two bins to be removed. Replay reruns only those
+two case IDs using the same manifest and must recover all 24 bins.
+The reports preserve the pending IDs and explicit errors.
+
+This is a small synthetic reference DUT, not an AXI DMA implementation or
+production UVM integration. The RTL harness consumes the same generated
+manifest as the existing UVM example but is plain SystemVerilog, not a UVM
+agent. The timing bins measure cycle skew, not physical or emulation timing.
