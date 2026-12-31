@@ -29,7 +29,13 @@ set +e
 ./obj_dir/Vrun_tb +WRONG_EXPECTATION > negative.log 2>&1
 status=$?
 set -e
-test "$status" -ne 0
+# The reference UVM implementation can call $finish on UVM_FATAL, which
+# some simulators report as exit 0. Check the actual UVM verdict, not just
+# a raw process code; never accept a run with both a pass and fatal marker.
 grep -q 'SATYA_TYPES_MISMATCH' negative.log
-! grep -q 'SATYA_TYPES_PASS' negative.log
-printf 'SATYA_UVM_TYPES_PASS: 20 deterministic generations; positive real runtime passed; negative runtime rejected (exit %s)\n' "$status"
+grep -Eq 'UVM_FATAL[[:space:]]*:[[:space:]]*1[[:space:]]*$' negative.log
+if grep -q 'SATYA_TYPES_PASS' negative.log; then
+    echo "negative test unexpectedly reported PASS" >&2
+    exit 1
+fi
+printf 'SATYA_UVM_TYPES_PASS: 20 deterministic generations; positive real runtime passed; negative UVM_FATAL=1 (raw simulator exit %s)\n' "$status"

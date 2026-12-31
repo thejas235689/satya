@@ -45,7 +45,10 @@ The real simulator test executes generated sequence bodies using
 unmodified official Accellera UVM (DPI disabled) and Verilator 5.054. It
 checks inherited resource/config/attribute members, nested cross-package
 data, named directions, and translated procedural control, then reruns
-with an intentionally wrong expectation to require a checker failure.
+with an intentionally wrong expectation to require a checker failure. The
+negative oracle requires the mismatch marker, exactly one UVM_FATAL, and
+no pass marker; UVM may use $finish on fatal, so simulator exit 0 alone is
+not treated as a successful negative run.
 Twenty separately generated artifacts must compare byte-for-byte:
 ```sh
 SATYA_BIN="$PWD/target/release/satya" UVM_SRC=/absolute/path/to/uvm-core/src \
