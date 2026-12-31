@@ -152,15 +152,24 @@ impl Domain {
         }
     }
 
-    /// A bound read in the order the declared type uses: an unsigned field's
-    /// bounds are `u64` bit patterns. `i64::MIN` / `i64::MAX` are the module's
-    /// "no bound" sentinels (an unsigned 64-bit field's whole range is carried
-    /// as that pair), so they mean the ends of the `u64` range here.
-    fn bound(&self, v: i64) -> u64 {
-        match v {
-            i64::MIN => 0,
-            i64::MAX => u64::MAX,
-            _ => v as u64,
+    /// Only the exact (MIN, MAX) pair is the whole unsigned domain sentinel.
+    /// Either endpoint on its own is a perfectly ordinary 64-bit value.
+    fn unsigned_interval(lo: i64, hi: i64) -> (u64, u64) {
+        if (lo, hi) == (i64::MIN, i64::MAX) {
+            (0, u64::MAX)
+        } else {
+            (lo as u64, hi as u64)
+        }
+    }
+
+    /// Inclusive stored endpoints in the declared comparison order, carried
+    /// as raw i64 patterns for unsigned domains.
+    fn ordered_bounds(&self) -> (i64, i64) {
+        if self.unsigned {
+            let (lo, hi) = Self::unsigned_interval(self.lo, self.hi);
+            (lo as i64, hi as i64)
+        } else {
+            (self.lo, self.hi)
         }
     }
 
@@ -226,7 +235,8 @@ impl Domain {
         // unsigned 64-bit field's whole range is the pair (i64::MIN, i64::MAX).
         let in_range = if self.unsigned {
             let u = v as u64;
-            u >= self.bound(self.lo) && u <= self.bound(self.hi)
+            let (lo, hi) = Self::unsigned_interval(self.lo, self.hi);
+            u >= lo && u <= hi
         } else {
             v >= self.lo && v <= self.hi
         };
@@ -367,13 +377,13 @@ impl Domain {
     fn intersect_unsigned(&mut self, lo: i64, hi: i64) {
         let (dlo, dhi) = self
             .decl
-            .map(|(a, b)| (self.bound(a), self.bound(b)))
+            .map(|(a, b)| Self::unsigned_interval(a, b))
             .unwrap_or((0, u64::MAX));
+        let (cur_lo, old_hi) = Self::unsigned_interval(self.lo, self.hi);
         let cur_hi = match self.soft_hi.take() {
-            Some(ceiling) => self.bound(ceiling).min(dhi),
-            None => self.bound(self.hi),
+            Some(ceiling) => (ceiling as u64).min(dhi),
+            None => old_hi,
         };
-        let cur_lo = self.bound(self.lo);
         // The request is the constraint's own literals, read as `u64`.
         let (rlo, rhi) = (lo as u64, hi as u64);
         let nlo = cur_lo.max(rlo).max(dlo);
@@ -1308,9 +1318,15 @@ fn solve_impl(
                         let (floor, ceil) = (d.floor(), d.ceiling());
                         match op {
                             Op::Le => d.intersect_interval(floor, v),
-                            Op::Lt => d.intersect_interval(floor, v - 1),
+                            Op::Lt => match strict_neighbor(v, false, d.unsigned) {
+                                Some(bound) => d.intersect_interval(floor, bound),
+                                None => d.empty = true,
+                            },
                             Op::Ge => d.intersect_interval(v, ceil),
-                            Op::Gt => d.intersect_interval(v + 1, ceil),
+                            Op::Gt => match strict_neighbor(v, true, d.unsigned) {
+                                Some(bound) => d.intersect_interval(bound, ceil),
+                                None => d.empty = true,
+                            },
                             _ => {}
                         }
                     }
@@ -1509,14 +1525,33 @@ fn solve_impl(
             };
             // The unbounded ends come from each variable's own type, so an
             // unsigned `bit[64]` is not capped at the signed maximum.
+            if a.empty || b.empty || a.unsigned != b.unsigned {
+                // Mixed-sign relations still reach the assignment/check pass;
+                // do not propagate a bound interpreted in the wrong order.
+                continue;
+            }
             let (afloor, aceil) = (a.floor(), a.ceiling());
             let (bfloor, bceil) = (b.floor(), b.ceiling());
-            let (alo, ahi, blo, bhi) = match op {
-                Op::Lt => (afloor, b.hi - 1, a.lo + 1, bceil),
-                Op::Le => (afloor, b.hi, a.lo, bceil),
-                Op::Gt => (b.lo + 1, aceil, bfloor, a.hi - 1),
-                Op::Ge => (b.lo, aceil, bfloor, a.hi),
+            let (a_low, a_high) = a.ordered_bounds();
+            let (b_low, b_high) = b.ordered_bounds();
+            let bounds = match op {
+                Op::Lt => strict_neighbor(b_high, false, a.unsigned)
+                    .zip(strict_neighbor(a_low, true, b.unsigned))
+                    .map(|(ahi, blo)| (afloor, ahi, blo, bceil)),
+                Op::Le => Some((afloor, b_high, a_low, bceil)),
+                Op::Gt => strict_neighbor(b_low, true, a.unsigned)
+                    .zip(strict_neighbor(a_high, false, b.unsigned))
+                    .map(|(alo, bhi)| (alo, aceil, bfloor, bhi)),
+                Op::Ge => Some((b_low, aceil, bfloor, a_high)),
                 _ => continue,
+            };
+            let Some((alo, ahi, blo, bhi)) = bounds else {
+                // No representable strict predecessor/successor exists.
+                // Preserve the fields' legal carrier values for diagnostics,
+                // but do not let a wrapped interval become a solution.
+                vars.get_mut(var).unwrap().empty = true;
+                vars.get_mut(&other).unwrap().empty = true;
+                continue;
             };
             let before = (a.lo, a.hi, b.lo, b.hi);
             tighten(&mut vars, var, alo, ahi);
@@ -1541,7 +1576,13 @@ fn solve_impl(
         class_domain
             .entry(root)
             .and_modify(|cd| {
-                cd.intersect_interval(d.lo, d.hi);
+                let (lo, hi) = if cd.unsigned == d.unsigned {
+                    d.ordered_bounds()
+                } else {
+                    (d.lo, d.hi)
+                };
+                cd.intersect_interval(lo, hi);
+                cd.empty |= d.empty;
                 for f in &d.forbidden {
                     cd.forbidden.insert(*f);
                 }
@@ -1688,7 +1729,7 @@ fn solve_impl(
                 if !a {
                     satisfied += 1; // vacuously true
                 } else {
-                    let ok = cons.iter().all(|c| check_atom(c, &check_values, &env, &class_domain));
+                    let ok = cons.iter().all(|c| check_atom(c, &check_values, &env, &var_domain));
                     if ok {
                         satisfied += 1;
                     } else {
@@ -1719,7 +1760,7 @@ fn solve_impl(
             }
             other => {
                 total += 1;
-                if check_atom(other, &check_values, &env, &class_domain) {
+                if check_atom(other, &check_values, &env, &var_domain) {
                     satisfied += 1;
                 } else {
                     unsupported.push(render_atom(other, &class_domain));
@@ -1741,7 +1782,7 @@ fn solve_impl(
     // reporting the model unsatisfiable.
     let mut soft_failed = 0usize;
     for atom in atoms.iter().skip(soft_from) {
-        if !check_atom(atom, &check_values, &env, &class_domain) {
+        if !check_atom(atom, &check_values, &env, &var_domain) {
             soft_failed += 1;
         }
     }
@@ -1904,13 +1945,10 @@ fn repair(
                                 if let (Some(t), Some(cur)) =
                                     (eval(rhs, values, env), values.get(v).copied())
                                 {
-                                    let nv = match op {
-                                        Op::Eq => Some(t),
-                                        Op::Le => Some(cur.min(t)),
-                                        Op::Lt => Some(cur.min(t - 1)),
-                                        Op::Ge => Some(cur.max(t)),
-                                        Op::Gt => Some(cur.max(t + 1)),
-                                        _ => None,
+                                    let nv = if matches!(op, Op::Ne) || bindings.contains_key(v) {
+                                        None
+                                    } else {
+                                        adjust(cur, *op, t, class_domain.get(v))
                                     };
                                     if let Some(nv) = nv {
                                         let nv = clamp(v, nv);
@@ -1980,10 +2018,11 @@ fn repair(
                             // A strict bound needs one more than the literal:
                             // `sum < 10` must land on 9, not 10.
                             let eff = match op {
-                                Op::Lt => target - 1,
-                                Op::Gt => target + 1,
-                                _ => target,
+                                Op::Lt => target.checked_sub(1),
+                                Op::Gt => target.checked_add(1),
+                                _ => Some(target),
                             };
+                            let Some(eff) = eff else { continue };
                             for _ in 0..1024 {
                                 let cur = cur_sum(values);
                                 if rel_holds(*op, cur, target) {
@@ -2100,11 +2139,12 @@ fn repair(
                     };
                     match eval(rhs, values, env) {
                         Some(y) => {
-                            if !rel_holds(*op, x, y) {
+                            let domain = class_domain.get(var);
+                            if !rel_holds_typed(*op, x, y, domain) {
                                 let fits = |name: &str, v: i64| {
                                     class_domain
                                         .get(name)
-                                        .map(|d| v >= d.lo && v <= d.hi)
+                                        .map(|d| d.contains(v))
                                         .unwrap_or(true)
                                 };
                                 // First try to move the left-hand variable ...
@@ -2120,13 +2160,13 @@ fn repair(
                                 } else {
                                     y
                                 };
-                                let moved = adjust(x, *op, y)
+                                let moved = adjust(x, *op, y, domain)
                                     .map(|nv| clamp(var, nv))
                                     .filter(|v| {
                                         // Only accept a move that actually
                                         // repairs the relation.
                                         *v != x
-                                            && rel_holds(*op, *v, y_cmp)
+                                            && rel_holds_typed(*op, *v, y_cmp, domain)
                                             && fits(var, *v)
                                             && !bindings.contains_key(var)
                                     });
@@ -2141,16 +2181,16 @@ fn repair(
                                         if let Some(other) = as_var(rhs) {
                                             if !bindings.contains_key(&other) {
                                                 let target = match op {
-                                                    Op::Lt => Some(x + 1),
+                                                    Op::Lt => strict_neighbor(x, true, domain.is_some_and(|d| d.unsigned)),
                                                     Op::Le => Some(x),
-                                                    Op::Gt => Some(x - 1),
+                                                    Op::Gt => strict_neighbor(x, false, domain.is_some_and(|d| d.unsigned)),
                                                     Op::Ge => Some(x),
                                                     _ => None,
                                                 };
                                                 if let Some(t) = target {
                                                     let v = clamp(&other, t);
                                                     if fits(&other, v)
-                                                        && rel_holds(*op, x, v)
+                                                        && rel_holds_typed(*op, x, v, domain)
                                                         && values.get(&other).copied() != Some(v)
                                                     {
                                                         values.insert(other.clone(), v);
@@ -2195,16 +2235,16 @@ fn repair(
                         }
                         // Prefer to move the right-hand variable, then the left.
                         let for_right = match op {
-                            Op::Lt => Some(xa + 1),
+                            Op::Lt => xa.checked_add(1),
                             Op::Le => Some(xa),
-                            Op::Gt => Some(xa - 1),
+                            Op::Gt => xa.checked_sub(1),
                             Op::Ge => Some(xa),
                             _ => None,
                         };
                         let for_left = match op {
-                            Op::Lt => Some(xb - 1),
+                            Op::Lt => xb.checked_sub(1),
                             Op::Le => Some(xb),
-                            Op::Gt => Some(xb + 1),
+                            Op::Gt => xb.checked_add(1),
                             Op::Ge => Some(xb),
                             _ => None,
                         };
@@ -2716,25 +2756,42 @@ fn rel_holds(op: Op, x: i64, y: i64) -> bool {
     }
 }
 
-/// Move `x` to the nearest value satisfying `x op y`.
-fn adjust(x: i64, op: Op, y: i64) -> Option<i64> {
-    let v = match op {
-        Op::Eq => y,
-        Op::Ne => {
-            if x != y {
-                return None;
-            }
-            y.wrapping_add(1)
-        }
-        Op::Le => x.min(y),
-        Op::Ge => x.max(y),
-        Op::Lt => x.min(y - 1),
-        Op::Gt => x.max(y + 1),
-    };
-    if v == x {
-        None
+/// Adjacent integer in the declared numerical order. Crossing the sign bit
+/// is valid for an unsigned 64-bit value; crossing its true endpoint is not.
+fn strict_neighbor(value: i64, greater: bool, unsigned: bool) -> Option<i64> {
+    if unsigned {
+        let n = value as u64;
+        if greater { n.checked_add(1) } else { n.checked_sub(1) }.map(|v| v as i64)
+    } else if greater {
+        value.checked_add(1)
     } else {
-        Some(v)
+        value.checked_sub(1)
+    }
+}
+
+fn rel_holds_typed(op: Op, x: i64, y: i64, domain: Option<&Domain>) -> bool {
+    let order = domain.map(|d| d.cmp_vals(x, y)).unwrap_or_else(|| x.cmp(&y));
+    match op {
+        Op::Eq => x == y,
+        Op::Ne => x != y,
+        Op::Le => order.is_le(),
+        Op::Ge => order.is_ge(),
+        Op::Lt => order.is_lt(),
+        Op::Gt => order.is_gt(),
+    }
+}
+
+/// Move an unsatisfied scalar relation to the nearest representable boundary.
+fn adjust(x: i64, op: Op, y: i64, domain: Option<&Domain>) -> Option<i64> {
+    if rel_holds_typed(op, x, y, domain) {
+        return None;
+    }
+    let unsigned = domain.is_some_and(|d| d.unsigned);
+    match op {
+        Op::Eq | Op::Le | Op::Ge => Some(y),
+        Op::Ne => Some(y.wrapping_add(1)),
+        Op::Lt => strict_neighbor(y, false, unsigned),
+        Op::Gt => strict_neighbor(y, true, unsigned),
     }
 }
 
