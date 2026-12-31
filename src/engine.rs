@@ -124,6 +124,9 @@ pub struct Step {
     pub strings: Vec<(String, String)>,
     pub satisfied: usize,
     pub total: usize,
+    /// Prioritized preferences retained by the bounded seeded solver.
+    pub soft_retained: usize,
+    pub soft_total: usize,
     /// Constraints the solver could not evaluate or satisfy (for diagnosis).
     pub unsatisfied: Vec<String>,
     /// Constraints the solver could not evaluate; not counted in `total`.
@@ -1883,6 +1886,8 @@ impl<'a> Engine<'a> {
             replicated: self.current_replicated,
             satisfied: 0,
             total: 0,
+            soft_total: 0,
+            soft_retained: 0,
             unsatisfied: Vec::new(),
             unevaluated: Vec::new(),
             flow: Vec::new(),
@@ -2860,6 +2865,9 @@ impl<'a> Engine<'a> {
                         _ => v,
                     };
                     values.insert(base, v);
+                } else if solver::has_cast(rhs) {
+                    self.warnings.push(format!("unsupported or unevaluated cast: {}", solver::render_expr(rhs)));
+                    values.remove(&base);
                 }
                 Flow::Normal
             }
@@ -4394,7 +4402,12 @@ impl<'a> Engine<'a> {
             }
         }
 
-        if self.goals.is_some() {
+        if self.goals.is_some() && report.soft_total > 0 {
+            if !solver::state_constraints_hold(self.model, action, self.seed ^ self.steps.len() as u64,
+                extra, &BTreeMap::new(), &solved) {
+                self.warnings.push(format!("{}: failed or unknown hard constraint after preference solve", action.name));
+            }
+        } else if self.goals.is_some() {
             let mut env = Env::for_action(self.model, action);
             env.seed = self.seed ^ self.steps.len() as u64;
             let hard = action.constraints.iter().map(|c| &c.expr);
@@ -4463,6 +4476,8 @@ impl<'a> Engine<'a> {
             replicated: self.current_replicated,
             satisfied: report.satisfied,
             total: report.total,
+            soft_total: report.soft_total,
+            soft_retained: report.soft_retained,
             unsatisfied: report.unsupported.clone(),
             unevaluated: report.unevaluated.clone(),
             flow,

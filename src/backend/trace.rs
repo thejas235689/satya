@@ -101,6 +101,10 @@ impl Backend for TraceBackend {
                     .collect();
                 s.push_str(&format!("{}     strings: {}\n", indent, kv.join(" ")));
             }
+            if step.soft_total > 0 {
+                s.push_str(&format!("{}     soft preferences: {}/{} retained (bounded seeded search)\n",
+                    indent, step.soft_retained, step.soft_total));
+            }
             if step.total > 0 {
                 s.push_str(&format!(
                     "{}     constraints: {}/{} satisfied\n",

@@ -37,6 +37,9 @@ jobs:
       - name: Verify cross-feature integration of issues 1 through 5
         run: python3 tests/combined_issues_cli.py target/release/satya
 
+      - name: Bounded language type, literal, enum and soft priority CLI checks
+        run: python3 tests/language_type_soft_cli.py target/release/satya
+
       - name: Run and require all 162 feature proof checks
         shell: bash
         run: |

@@ -278,7 +278,7 @@ package m01 {
             exec pre_solve {
                 dec = 42; b4 = 4'b1010; h8 = 8'hFF; o8 = 8'o17; d64 = 64'd2;
                 us = 1_000_000; p = 2 ** 10; neg = -42;
-                sd = 4'sd12; sh = 16'sH_FF;
+                sd = 4'sd12; sh = 16'sHF_F;
             }
         };
     };
@@ -773,9 +773,8 @@ PSS
 
 # ---- 1 Numeric constants -------------------------------------------------
 # Decimal, based literals (b/o/d/h), underscore separators, power, and the
-# signed forms. Satya's documented rule (docs/SEMANTICS.md, "based literals"):
-# the token carries the *value* and the size is a width hint — so 4'sd12 is 12
-# and 16'sH_FF is 255. The assertion pins that documented contract.
+# signed forms. PSS 3.1 §4.6.1 specifies truncation and sign extension.
+# 4'sd12 is -4, and 16'sHF_F is -1. Separators cannot begin the digit token.
 begin 1 "Numeric constants"
 if run m01 a 1; then
     eq dec 42
@@ -786,8 +785,8 @@ if run m01 a 1; then
     eq us 1000000
     eq p 1024
     eq neg -42
-    eq sd 12
-    eq sh 255
+    eq sd -4
+    eq sh -1
 else
     fail "model rejected: $(err1)"
 fi
