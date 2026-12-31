@@ -25,7 +25,7 @@ out=[]
 changed=False
 for line in (w/"trace.txt").read_text().splitlines():
     f=line.split()
-    if f and f[0] in ("BEAT","DONE","MEM") and f[1]=="5":
+    if f and f[0] in ("START","BEAT","DONE","MEM") and f[1]=="5":
         continue
     if f and f[0]=="MEM" and f[1]=="11" and not changed:
         f[-1]=str(int(f[-1])+1)
@@ -46,7 +46,7 @@ r=json.loads((w/"negative.json").read_text())
 assert r["pending_case_ids"]==[5,11],r
 assert r["observed_cross_bins"]==22 and r["verified_lane_transfers"]==44,r
 remaining=[line for line in (w/"negative.txt").read_text().splitlines()
-           if line.split()[:1] and line.split()[0] in ("BEAT","DONE","MEM")
+           if line.split()[:1] and line.split()[0] in ("START","BEAT","DONE","MEM")
            and int(line.split()[1]) not in r["pending_case_ids"]]
 (w/"replay.txt").write_text("\n".join(remaining)+"\n")
 (w/"pending.txt").write_text("\n".join(map(str,r["pending_case_ids"]))+"\n")
@@ -55,3 +55,11 @@ while read -r cid; do
   "$sim" "+vectors=$work/vectors.txt" "+case=$cid" >> "$work/replay.txt"
 done < "$work/pending.txt"
 python3 "$checker" "$manifest" --trace "$work/replay.txt" --report "$work/replay.json"
+
+# Independent asymmetric lane controls; no extra bins are added to the 24-bin campaign.
+python3 "$checker" "$manifest" --directed --vectors "$work/directed-vectors.txt"
+"$sim" "+vectors=$work/directed-vectors.txt" > "$work/directed-trace.txt"
+python3 "$checker" "$manifest" --directed --trace "$work/directed-trace.txt" --report "$work/directed.json"
+# Mutate actual DUT source, compile each mutant, run pin observations and require
+# a checker rejection. Build/simulator failures are not counted as killed mutants.
+python3 "$root/tests/campaign/dma_mutation.py" "$work"

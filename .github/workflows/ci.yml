@@ -174,7 +174,7 @@ jobs:
         run: |
           cargo build --locked --release
           python -m pip install "verilator==5.54.0"
-      - name: Simulate DMA RTL and require observed coverage, negative checks and replay
+      - name: Simulate DMA RTL and require observed coverage, negative checks, replay and mutation kills
         env:
           VERILATOR: verilator-cli
         run: bash tests/campaign/rtl.sh target/dma-rtl-evidence
@@ -187,4 +187,7 @@ jobs:
             target/dma-rtl-evidence/*.txt
             target/dma-rtl-evidence/build.log
             target/dma-rtl-evidence/suite/manifest.json
+            target/dma-rtl-evidence/mutations/*/campaign.txt
+            target/dma-rtl-evidence/mutations/*/directed.txt
+            target/dma-rtl-evidence/mutations/*/build.log
           if-no-files-found: warn
