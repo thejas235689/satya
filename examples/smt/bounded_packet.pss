@@ -1,0 +1,16 @@
+// Bounded action-local PSS fragment for the opt-in exact SMT solver.
+component pss_top {
+    action packet {
+        rand int in [1..8] beats;
+        rand int in [-8..8] offset;
+        rand int in [0..64] size;
+        rand bool burst;
+        constraint legal {
+            size == beats * beats;
+            offset == beats - 5;
+            burst -> (size >= 25);
+            !burst -> (size < 25);
+            burst || offset < 0;
+        }
+    }
+}

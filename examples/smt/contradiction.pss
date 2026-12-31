@@ -1,0 +1,10 @@
+component pss_top {
+    action impossible {
+        rand int in [-4..4] x;
+        rand int in [-4..4] y;
+        constraint {
+            x + y == 1;
+            x == y;
+        }
+    }
+}

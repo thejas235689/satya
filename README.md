@@ -64,6 +64,20 @@ two sources are the complete two-channel project.
 satya solve examples/campaign/dma_lib.pss examples/campaign/two_channel.pss --action test --seed 7
 ```
 
+### Optional exact SMT solve
+
+For a single action with explicitly bounded signed integers and Boolean fields,
+install local Z3 and run:
+
+```bash
+satya solve-smt examples/smt/bounded_packet.pss --action packet
+satya solve-smt examples/smt/contradiction.pss  # UNSAT, exit code 2
+```
+
+SAT witnesses are independently checked. UNSAT, UNKNOWN, backend errors and
+unsupported inputs have distinct outcomes; this is not a general PSS solver or
+a scheduled scenario. See [the exact fragment and exit codes](docs/SMT.md).
+
 ## Generate files
 
 Each invocation below uses the same model, action and seed. Make a fresh output

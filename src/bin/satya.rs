@@ -28,6 +28,10 @@ COMMANDS:
     parse <model>            Parse a model and print a summary
     check <model>            Parse a model and report diagnostics
     solve <model>            Solve the scenario and print a solver trace
+    solve-smt <model.pss>    Exact optional Z3 solve of a bounded scalar action
+        --action NAME       Require the sole action name
+        --z3 PATH           Local Z3 executable (default z3 on PATH)
+        --timeout-ms N      Per-query timeout, 1..60000 (default 5000)
     run <model>              Execute supported portable exec bodies and print a trace
     gen <model>              Generate output with a backend
     campaign <model> -o DIR  Generate a checked C / UVM / JSON test suite
@@ -52,6 +56,12 @@ A model is a `.pss` file, or a `.json` file using Satya's JSON schema.
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "solve-smt") {
+        return match satya::smt::run_cli(&args[1..]) {
+            Ok(code) => ExitCode::from(code),
+            Err(e) => { eprintln!("{}", e); ExitCode::FAILURE }
+        };
+    }
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

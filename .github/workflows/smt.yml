@@ -1,0 +1,23 @@
+name: Exact SMT fragment
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  exact-smt:
+    name: Real Z3 exact fragment and witness controls
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install local Z3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y z3
+          z3 --version
+      - name: Require backend and run targeted integration tests
+        env:
+          SATYA_REQUIRE_Z3: "1"
+        run: cargo test --locked --test smt_solver -- --nocapture
