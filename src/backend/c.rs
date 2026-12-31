@@ -98,11 +98,11 @@ impl Backend for CBackend {
                     g
                 ));
                 for k in i..j {
-                    s.push_str(&emit_step(&scenario.steps[k], "    "));
+                    s.push_str(&emit_step(model, &scenario.steps[k], "    "));
                 }
                 i = j;
             } else {
-                s.push_str(&emit_step(step, "    "));
+                s.push_str(&emit_step(model, step, "    "));
                 i += 1;
             }
         }
@@ -171,6 +171,129 @@ fn emit_target_templates(s: &mut String, model: &Model) -> PssResult<()> {
     Ok(())
 }
 
+// PSS strings are UTF-8 Rust strings. Emit their exact bytes using
+// three-digit octal escapes for non-printable/non-ASCII bytes; unlike \x
+// escapes, an octal escape cannot consume a following hex digit. Escape '?'
+// as well so a C99 compiler cannot interpret a trigraph.
+fn c_string(value: &str) -> String {
+    let mut out = String::from("\"");
+    for byte in value.bytes() {
+        match byte {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'?' => out.push_str("\\?"),
+            0x20..=0x7e => out.push(byte as char),
+            _ => out.push_str(&format!("\\{:03o}", byte)),
+        }
+    }
+    out.push('"');
+    out
+}
+
+// A solved field can also be a leaf of a known data structure. Do not
+// guess about collection references, opaque handles or unknown paths.
+fn lookup_field<'a>(model: &'a Model, action: &'a Action, path: &str) -> Option<&'a Field> {
+    let mut fields = &action.fields;
+    let mut pieces = path.split('.').peekable();
+    while let Some(part) = pieces.next() {
+        let field = fields.iter().find(|f| f.name == part && f.array.is_none())?;
+        if pieces.peek().is_none() { return Some(field); }
+        let TypeCategory::Struct(key) = &field.category else { return None; };
+        fields = &model.types.get(key)?.fields;
+    }
+    None
+}
+fn c_member_path(path: &str) -> String {
+    path.split('.').map(c_name).collect::<Vec<_>>().join(".")
+}
+
+fn string_paths(model: &Model, action: &Action) -> Vec<String> {
+    fn walk(model: &Model, fields: &[Field], prefix: &str, active: &mut Vec<String>, out: &mut Vec<String>) {
+        for field in fields.iter().filter(|f| f.array.is_none()) {
+            let path = format!("{}{}", prefix, field.name);
+            if field.type_name == "string" { out.push(path); }
+            else if let TypeCategory::Struct(key) = &field.category {
+                if !active.contains(key) {
+                    if let Some(ty) = model.types.get(key) {
+                        active.push(key.clone());
+                        walk(model, &ty.fields, &format!("{}.", path), active, out);
+                        active.pop();
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(model, &action.fields, "", &mut Vec::new(), &mut out);
+    out
+}
+
+// Length is separate from the C pointer so logging does not lose bytes
+// following an embedded NUL. Choose a reserved generated name that cannot
+// collide with a model member.
+fn string_length_member(action: &Action, index: usize) -> String {
+    let mut name = format!("satya_string_length_{}", index);
+    while action.fields.iter().any(|f| c_name(&f.name) == name) {
+        name.push('_');
+    }
+    name
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CTemplateContext { Code, Quoted(u8), LineComment, BlockComment }
+
+fn advance_c_context(mut context: CTemplateContext, text: &str) -> CTemplateContext {
+    let mut bytes = text.bytes().peekable();
+    while let Some(byte) = bytes.next() {
+        context = match context {
+            CTemplateContext::Code => match (byte, bytes.peek()) {
+                (b'"' | b'\'', _) => CTemplateContext::Quoted(byte),
+                (b'/', Some(b'/')) => { bytes.next(); CTemplateContext::LineComment },
+                (b'/', Some(b'*')) => { bytes.next(); CTemplateContext::BlockComment },
+                _ => context,
+            },
+            CTemplateContext::Quoted(_) if byte == b'\\' => { bytes.next(); context },
+            CTemplateContext::Quoted(quote) if byte == quote => CTemplateContext::Code,
+            CTemplateContext::LineComment if byte == b'\n' => CTemplateContext::Code,
+            CTemplateContext::BlockComment if byte == b'*' && bytes.peek() == Some(&b'/') => {
+                bytes.next();
+                CTemplateContext::Code
+            }
+            _ => context,
+        };
+    }
+    context
+}
+
+fn render_action_template(model: &Model, action: &Action, body: &str) -> PssResult<String> {
+    let mut out = String::new();
+    let mut rest = body;
+    let mut context = CTemplateContext::Code;
+    while let Some((before, next)) = rest.split_once("{{") {
+        out.push_str(before);
+        context = advance_c_context(context, before);
+        let (expr, tail) = next.split_once("}}")
+            .ok_or_else(|| PssError::plain("unterminated C action-template expression"))?;
+        let name = expr.trim();
+        let identifier = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        if context != CTemplateContext::Code || before.chars().last().is_some_and(identifier) ||
+            tail.chars().next().is_some_and(identifier) {
+            return Err(PssError::plain(format!(
+                "unsupported C action-template expression `{}`: use a standalone scalar expression, not a C string, comment or identifier fragment", name)));
+        }
+        let field = lookup_field(model, action, name)
+            .filter(|f| f.type_name == "string" || f.is_numeric())
+            .ok_or_else(|| PssError::plain(format!(
+                "unsupported C action-template expression `{}`; expected a scalar action field path", name
+            )))?;
+        let _ = field;
+        out.push_str(&format!("self->{}", c_member_path(name)));
+        rest = tail;
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) -> PssResult<()> {
     s.push_str(&format!("/* ---- action: {} ---- */\n", action.name));
     s.push_str("typedef struct {\n");
@@ -181,6 +304,10 @@ fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) -> P
         }
         s.push_str(&format!("    {} {};\n", c_type(model, f), c_name(&f.name)));
         any = true;
+    }
+    let string_paths = string_paths(model, action);
+    for index in 0..string_paths.len() {
+        s.push_str(&format!("    size_t {};\n", string_length_member(action, index)));
     }
     if !any {
         s.push_str("    uint8_t _empty;\n");
@@ -204,11 +331,17 @@ fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) -> P
         if matches!(f.category, TypeCategory::Struct(_)) {
             continue;
         }
+        if f.type_name == "string" { continue; }
         s.push_str(&format!(
             "    printf(\"    {} = %lld\\n\", (long long)self->{});\n",
             f.name,
             c_name(&f.name)
         ));
+    }
+    for (index, path) in string_paths.iter().enumerate() {
+        s.push_str(&format!(
+            "    printf(\"    {} = \");\n    fwrite(self->{}, 1, self->{}, stdout);\n    putchar('\\n');\n",
+            path, c_member_path(path), string_length_member(action, index)));
     }
     // Translate the `body` exec block, if present.
     let field_names: Vec<String> = action.fields.iter().map(|f| f.name.clone()).collect();
@@ -221,7 +354,8 @@ fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) -> P
         // text is only emitted when there are no parsed statements.
         if exec.stmts.is_empty() && !exec.body.trim().is_empty() {
             s.push_str("    /* exec body (target code from the PSS model) */\n");
-            for line in exec.body.lines() {
+            let rendered = render_action_template(model, action, &exec.body)?;
+            for line in rendered.lines() {
                 let line = line.trim_end();
                 if line.trim().is_empty() {
                     continue;
@@ -236,7 +370,7 @@ fn emit_action(s: &mut String, model: &Model, action: &Action, step: &Step) -> P
     Ok(())
 }
 
-fn emit_step(step: &Step, indent: &str) -> String {
+fn emit_step(model: &Model, step: &Step, indent: &str) -> String {
     if step.unresolved {
         return format!(
             "{}/* TODO: unresolved action `{}` */\n",
@@ -281,16 +415,29 @@ fn emit_step(step: &Step, indent: &str) -> String {
         step.index
     ));
     for (k, v) in &step.fields {
-        if k.contains('.') {
+        if k.contains('.') && !model.action(&step.action)
+            .and_then(|action| lookup_field(model, action, k))
+            .is_some_and(Field::is_numeric) {
             continue;
         }
         s.push_str(&format!(
             "{}    s{}.{} = {};\n",
             indent,
             step.index,
-            c_name(k),
+            c_member_path(k),
             v
         ));
+    }
+    if let Some(action) = model.action(&step.action) {
+        for (index, path) in string_paths(model, action).iter().enumerate() {
+            let value = step.strings.iter().find(|(name, _)| name == path)
+                .map(|(_, value)| value.as_str()).unwrap_or("");
+            s.push_str(&format!(
+                "{}    s{}.{} = {};\n{}    s{}.{} = {};\n",
+                indent, step.index, c_member_path(path), c_string(value),
+                indent, step.index, string_length_member(action, index), value.len()
+            ));
+        }
     }
     s.push_str(&format!(
         "{}    {}_run(&s{});\n{}}}\n",
@@ -469,6 +616,7 @@ fn c_expr_self(e: &Expr, fields: &[String]) -> String {
             let a: Vec<String> = args.iter().map(|x| c_expr_self(x, fields)).collect();
             format!("{}({})", f, a.join(", "))
         }
+        Expr::Str(v) => c_string(v),
         Expr::Int(v) => v.to_string(),
         Expr::Bool(b) => if *b { "1" } else { "0" }.to_string(),
         _ => "0".to_string(),
@@ -494,6 +642,7 @@ fn c_path(p: &crate::ast::Path) -> String {
 }
 
 fn c_type(model: &Model, f: &Field) -> String {
+    if f.type_name == "string" { return "const char *".into(); }
     match &f.category {
         TypeCategory::Scalar => match f.bits {
             Some(n) if n <= 8 => "uint8_t".into(),

@@ -1144,6 +1144,9 @@ impl Parser {
             } else if self.at_ident("output") {
                 kind = MemberKind::Output;
                 self.bump();
+            } else if self.at_ident("inout") {
+                kind = MemberKind::InOut;
+                self.bump();
             } else if self.at_ident("lock") {
                 kind = MemberKind::Lock;
                 self.bump();

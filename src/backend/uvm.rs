@@ -5,12 +5,12 @@
 //! reason for existing.
 
 use super::pick_body;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{render_sv, Backend, BackendOptions};
 use crate::engine::{Scenario, Step, StepMode};
-use crate::error::PssResult;
-use crate::ir::{Action, FieldKind, Model, TypeCategory};
+use crate::error::{PssError, PssResult};
+use crate::ir::{Action, Field, FieldKind, Model, TypeCategory};
 
 pub struct UvmBackend;
 
@@ -42,22 +42,7 @@ impl Backend for UvmBackend {
         s.push_str("`ifndef SATYA_GENERATED_SV\n`define SATYA_GENERATED_SV\n\n");
         s.push_str("import uvm_pkg::*;\n`include \"uvm_macros.svh\"\n\n");
 
-        // PSS enums referenced by the generated constraints have to exist in
-        // SystemVerilog too, or `op inside {[PADD:PDIV]}` cannot compile.
-        if !model.enums.is_empty() {
-            let mut names: Vec<&String> = model.enums.keys().collect();
-            names.sort();
-            for name in names {
-                let variants = &model.enums[name];
-                let leaf = name.rsplit("::").next().unwrap_or(name);
-                s.push_str(&format!(
-                    "typedef enum {{ {} }} {};\n",
-                    variants.join(", "),
-                    leaf
-                ));
-            }
-            s.push('\n');
-        }
+        emit_data_packages(&mut s, model, scenario)?;
 
         // Emit one sequence per distinct action used in the schedule.
         let mut emitted: BTreeSet<String> = BTreeSet::new();
@@ -75,6 +60,151 @@ impl Backend for UvmBackend {
         s.push_str("\n`endif // SATYA_GENERATED_SV\n");
         Ok(s)
     }
+}
+
+// Qualified PSS data definitions are emitted in their original package.
+// A private generated package holds otherwise unscoped definitions so that
+// a package can also refer to an unscoped type without relying on $unit.
+fn global_package(model: &Model) -> String {
+    let mut name = "satya_generated_types".to_string();
+    while model.packages.contains(&name) || model.types.keys().any(|k| {
+        k.rsplit_once("::").is_some_and(|(scope, _)| scope == name)
+    }) {
+        name.push('_');
+    }
+    name
+}
+
+fn sv_type_leaf(key: &str) -> String {
+    let leaf = key.rsplit("::").next().unwrap_or(key);
+    if leaf.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        leaf.to_string()
+    } else {
+        let mut encoded = String::from("satya_type_");
+        for byte in leaf.bytes() { encoded.push_str(&format!("{:02x}", byte)); }
+        encoded
+    }
+}
+
+fn struct_scope<'a>(key: &'a str, global: &'a str) -> &'a str {
+    key.rsplit_once("::").map(|(scope, _)| scope).unwrap_or(global)
+}
+
+fn enum_key(model: &Model, field: &Field) -> Option<String> {
+    if model.enums.contains_key(&field.type_name) { return Some(field.type_name.clone()); }
+    let leaf = field.type_name.rsplit("::").next().unwrap_or(&field.type_name);
+    let mut names = model.enums.keys().filter(|k| k.rsplit("::").next() == Some(leaf));
+    let key = names.next()?.clone();
+    names.next().is_none().then_some(key)
+}
+
+fn enum_scope(model: &Model, key: &str, global: &str) -> String {
+    if let Some((scope, _)) = key.rsplit_once("::") { return scope.to_string(); }
+    let mut owners: Vec<_> = model.packages.iter().filter(|p| {
+        model.qual_index.contains_key(&format!("{}::{}", p, key))
+    }).collect();
+    owners.sort();
+    owners.dedup();
+    if owners.len() == 1 { owners[0].clone() } else { global.to_string() }
+}
+
+fn type_dependencies(model: &Model, key: &str, seen: &mut BTreeSet<String>) {
+    if !seen.insert(key.to_string()) { return; }
+    if let Some(ty) = model.types.get(key) {
+        for field in &ty.fields {
+            if let TypeCategory::Struct(dep) = &field.category {
+                type_dependencies(model, dep, seen);
+            }
+        }
+    }
+}
+
+fn emit_data_packages(s: &mut String, model: &Model, scenario: &Scenario) -> PssResult<()> {
+    let global = global_package(model);
+    let mut reachable = BTreeSet::new();
+    for step in &scenario.steps {
+        if let Some(action) = model.action(&step.action) {
+            for field in &action.fields {
+                if let TypeCategory::Struct(key) = &field.category {
+                    type_dependencies(model, key, &mut reachable);
+                }
+            }
+        }
+    }
+    let mut scopes: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    // Only reachable data types are required; unrelated external methodology
+    // types should not cause a valid generated leaf to fail compilation.
+    for key in super::ordered_type_keys(model).into_iter().filter(|k| reachable.contains(k)) {
+        scopes.entry(struct_scope(&key, &global).to_string()).or_default().1.push(key);
+    }
+    let mut enums: Vec<_> = model.enums.keys().cloned().collect();
+    enums.sort();
+    for key in enums {
+        if !model.enums[&key].is_empty() {
+            scopes.entry(enum_scope(model, &key, &global)).or_default().0.push(key);
+        }
+    }
+    let mut done = BTreeSet::new();
+    while done.len() < scopes.len() {
+        let mut progressed = false;
+        for (scope, (enums, types)) in &scopes {
+            if done.contains(scope) { continue; }
+            let mut dependencies = BTreeSet::new();
+            for key in types {
+                for field in &model.types[key].fields {
+                    match &field.category {
+                        TypeCategory::Struct(dep) => { dependencies.insert(struct_scope(dep, &global).to_string()); }
+                        TypeCategory::Enum(_) => {
+                            if let Some(key) = enum_key(model, field) {
+                                dependencies.insert(enum_scope(model, &key, &global));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            dependencies.remove(scope);
+            if dependencies.iter().any(|dep| !done.contains(dep)) { continue; }
+            s.push_str(&format!("package {};\n", scope));
+            for key in enums {
+                let leaf = sv_type_leaf(key);
+                s.push_str(&format!("  typedef enum {{ {} }} {};\n", model.enums[key].join(", "), leaf));
+            }
+            let mut emitted_types = BTreeSet::new();
+            for key in types {
+                let ty = &model.types[key];
+                let mut seen_names = BTreeSet::new();
+                s.push_str("  typedef struct {\n");
+                for field in &ty.fields {
+                    if !seen_names.insert(&field.name) {
+                        return Err(PssError::plain(format!("duplicate generated data field {}.{}", key, field.name)));
+                    }
+                    if let TypeCategory::Struct(dep) = &field.category {
+                        if struct_scope(dep, &global) == scope && !emitted_types.contains(dep) {
+                            return Err(PssError::plain(format!("cyclic or unresolved UVM data type dependency: {} -> {}", key, dep)));
+                        }
+                    }
+                    if let Some(decl) = typed_member(model, field, Some(scope), &global, false) {
+                        s.push_str(&format!("    {}\n", decl));
+                    }
+                }
+                if ty.fields.is_empty() { s.push_str("    bit satya_empty;\n"); }
+                s.push_str(&format!("  }} {};\n", sv_type_leaf(key)));
+                emitted_types.insert(key.clone());
+            }
+            s.push_str(&format!("endpackage : {}\n\n", scope));
+            done.insert(scope.clone());
+            progressed = true;
+        }
+        if !progressed {
+            return Err(PssError::plain("cyclic or unresolved UVM package type dependency"));
+        }
+    }
+    // Keep the existing unqualified enum syntax in sequences, while fully
+    // qualifying data types in field declarations.
+    for scope in scopes.keys() { s.push_str(&format!("import {}::*;\n", scope)); }
+    if !scopes.is_empty() { s.push('\n'); }
+    Ok(())
 }
 
 fn emit_action_sequence(
@@ -98,7 +228,9 @@ fn emit_action_sequence(
     s.push('\n');
 
     // Randomisable / flow fields.
+    let mut emitted_fields = BTreeSet::new();
     for f in &action.fields {
+        if !emitted_fields.insert(&f.name) { continue; }
         let decl = field_decl(model, f);
         if let Some(d) = decl {
             s.push_str(&format!("  {}\n", d));
@@ -263,46 +395,51 @@ fn emit_exec_sv(s: &mut String, st: &crate::ast::ExecStmt, indent: &str) {
     }
 }
 
-fn field_decl(model: &Model, f: &crate::ir::Field) -> Option<String> {
-    let rand = matches!(f.kind, FieldKind::Rand | FieldKind::Input | FieldKind::Output);
+fn field_decl(model: &Model, f: &Field) -> Option<String> {
+    typed_member(model, f, None, &global_package(model), true)
+}
+
+fn typed_member(model: &Model, f: &Field, scope: Option<&str>, global: &str, action: bool) -> Option<String> {
+    let rand = action && matches!(f.kind, FieldKind::Rand | FieldKind::Input | FieldKind::Output | FieldKind::InOut)
+        && f.type_name != "string";
     let r = if rand { "rand " } else { "" };
-    let comment = match f.kind {
+    let comment = if !action { "" } else { match f.kind {
         FieldKind::Input => "  // input flow object",
         FieldKind::Output => "  // output flow object",
+        FieldKind::InOut => "  // inout attribute (no bidirectional flow semantics)",
         FieldKind::Lock => "  // lock claim",
         FieldKind::Share => "  // share claim",
         _ => "",
-    };
-    match &f.category {
-        TypeCategory::Scalar => {
-            let ty = match f.bits {
-                Some(n) => format!("bit[{}]", n - 1),
-                None => "int".to_string(),
-            };
-            Some(format!("{}{} {};{}", r, ty, f.name, comment))
-        }
-        // Name the enum's type so the constraint below compiles against it.
+    }};
+    let ty = if f.type_name == "string" {
+        "string".into()
+    } else { match &f.category {
+        TypeCategory::Scalar => match f.bits {
+            Some(n) if n > 0 => format!("bit[{}:0]", n - 1),
+            _ => "int".to_string(),
+        },
         TypeCategory::Enum(_) => {
-            let ty = if model.enums.contains_key(&f.type_name) {
-                f.type_name.clone()
-            } else {
-                model
-                    .enums
-                    .keys()
-                    .find(|k| k.rsplit("::").next() == Some(f.type_name.as_str()))
-                    .cloned()
-                    .unwrap_or_else(|| "int".to_string())
-            };
-            Some(format!("{}{} {};{}", r, ty, f.name, comment))
+            let key = enum_key(model, f).unwrap_or_else(|| f.type_name.clone());
+            let owner = enum_scope(model, &key, global);
+            let leaf = sv_type_leaf(&key);
+            match scope {
+                Some(current) if current != owner => format!("{}::{}", owner, leaf),
+                _ => leaf,
+            }
         }
-        TypeCategory::Struct(t) => {
-            let _ = model;
-            Some(format!("{}{} {};{}", r, t, f.name, comment))
+        TypeCategory::Struct(key) => {
+            let owner = struct_scope(key, global);
+            let leaf = sv_type_leaf(key);
+            match scope {
+                Some(current) if current == owner => leaf,
+                _ => format!("{}::{}", owner, leaf),
+            }
         }
-        TypeCategory::Handle => Some(format!("{} {};{}", f.type_name, f.name, comment)),
-        TypeCategory::Component(_) => None,
-        TypeCategory::Unknown => Some(format!("{} {};{}", f.type_name, f.name, comment)),
-    }
+        TypeCategory::Handle | TypeCategory::Unknown => f.type_name.clone(),
+        TypeCategory::Component(_) => return None,
+    }};
+    let dimensions = f.array.map(|n| format!("[{}]", n)).unwrap_or_default();
+    Some(format!("{}{} {}{};{}", r, ty, f.name, dimensions, comment))
 }
 
 fn emit_top_sequence(s: &mut String, top_seq: &str, steps: &[Step], _factory: bool) {

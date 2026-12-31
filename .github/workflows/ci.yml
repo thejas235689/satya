@@ -25,6 +25,9 @@ jobs:
       - name: Test
         run: cargo test
 
+      - name: Verify typed strings through CLI, JSON, trace and compiled C
+        run: python3 tests/backend_issues/run_strings.py target/release/satya
+
       - name: Run threaded C campaigns and verify coverage replay
         run: python3 tests/campaign/run.py
 
@@ -145,6 +148,11 @@ jobs:
         env:
           VERILATOR: verilator-cli
         run: UVM_SRC="$PWD/uvm-core/src" bash tests/campaign/uvm.sh
+
+      - name: Compile and execute generated UVM data packages and inherited members
+        env:
+          VERILATOR: verilator-cli
+        run: SATYA_BIN="$PWD/target/release/satya" UVM_SRC="$PWD/uvm-core/src" bash tests/backend_issues/run_uvm.sh
 
   campaign-rtl-observed:
     name: Independent DMA RTL observed coverage

@@ -1,6 +1,6 @@
 //! Trace backend: a human-readable execution trace of the solved scenario.
 
-use super::{Backend, BackendOptions};
+use super::{json_escape, Backend, BackendOptions};
 use crate::engine::Scenario;
 use crate::error::PssResult;
 use crate::ir::{FieldSig, Model};
@@ -97,7 +97,7 @@ impl Backend for TraceBackend {
                 let kv: Vec<String> = step
                     .strings
                     .iter()
-                    .map(|(k, v)| format!("{} = \"{}\"", k, v))
+                    .map(|(k, v)| format!("{} = \"{}\"", k, json_escape(v)))
                     .collect();
                 s.push_str(&format!("{}     strings: {}\n", indent, kv.join(" ")));
             }

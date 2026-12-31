@@ -17,6 +17,8 @@ pub enum FieldKind {
     Rand,
     Input,
     Output,
+    /// Legacy target attribute. This is not bidirectional flow semantics.
+    InOut,
     Lock,
     Share,
 }
@@ -1115,6 +1117,17 @@ impl Lowerer {
         self.model.types = with_inst;
         self.model.components = self.build_components();
         self.model.actions = self.build_actions();
+        for action in self.model.actions.values() {
+            for field in &action.fields {
+                if field.kind == FieldKind::InOut {
+                    if let TypeCategory::Struct(ref key) = field.category {
+                        if self.model.types.get(key).is_some_and(|ty| ty.keyword == "state") {
+                            return Err(PssError::plain(format!("unsupported inout state {}.{}: bidirectional state transfer is not implemented", action.name, field.name)));
+                        }
+                    }
+                }
+            }
+        }
         self.model.top = self.pick_top();
         self.model.addr_regions = self.build_addr_regions();
         let mut dupes: Vec<String> = self
@@ -1293,7 +1306,7 @@ impl Lowerer {
     fn lower_member(&self, m: &Member) -> Field {
         let qualified = m.ty.path.to_string();
         let type_name = if self.model.enums.contains_key(&qualified) {
-            qualified
+            qualified.clone()
         } else {
             mangle_type(&m.ty)
         };
@@ -1334,11 +1347,12 @@ impl Lowerer {
                 MemberKind::Rand => FieldKind::Rand,
                 MemberKind::Input => FieldKind::Input,
                 MemberKind::Output => FieldKind::Output,
+                MemberKind::InOut => FieldKind::InOut,
                 MemberKind::Lock => FieldKind::Lock,
                 MemberKind::Share => FieldKind::Share,
             },
             type_name: type_name.clone(),
-            category: self.category_of(&type_name),
+            category: self.category_of(if self.raw_types.contains_key(&qualified) { &qualified } else { &type_name }),
             bits,
             inline_constraint: m.inline_constraint.clone(),
             init: m.init.clone(),
@@ -1760,40 +1774,34 @@ impl Lowerer {
                 }
             }
         }
-        // Resolve inherited fields/constraints from base actions.
-        let names: Vec<String> = out.keys().cloned().collect();
-        for name in &names {
-            let mut inherited_fields: Vec<Field> = Vec::new();
-            let mut inherited_constraints: Vec<Constraint> = Vec::new();
-            let mut base = out.get(name).and_then(|a| a.base.clone());
-            let mut depth = 0;
-            while let Some(b) = base {
-                depth += 1;
-                if depth > 16 {
-                    break;
-                }
-                if let Some(ba) = out.get(&b) {
-                    inherited_fields.extend(ba.fields.iter().cloned());
-                    inherited_constraints.extend(ba.constraints.iter().cloned());
-                    base = ba.base.clone();
-                } else {
-                    break;
-                }
+        // Use an immutable snapshot of direct declarations. Walking a map
+        // already mutated by an earlier iteration duplicated grandparent
+        // fields and constraints depending on randomized HashMap order.
+        let direct = out.clone();
+        for (name, action) in &mut out {
+            let mut ancestry = vec![&direct[name]];
+            let mut base = direct[name].base.clone();
+            let mut seen = std::collections::HashSet::from([name.clone()]);
+            while let Some(key) = base {
+                if !seen.insert(key.clone()) { break; }
+                let Some(parent) = direct.get(&key) else { break; };
+                ancestry.push(parent);
+                base = parent.base.clone();
             }
-            if let Some(a) = out.get_mut(name) {
-                let mut fields = inherited_fields;
-                for f in a.fields.drain(..) {
-                    if let Some(existing) = fields.iter_mut().find(|x| x.name == f.name) {
-                        *existing = f;
+            let mut fields: Vec<Field> = Vec::new();
+            let mut constraints = Vec::new();
+            for ancestor in ancestry.into_iter().rev() {
+                for field in &ancestor.fields {
+                    if let Some(existing) = fields.iter_mut().find(|f| f.name == field.name) {
+                        *existing = field.clone();
                     } else {
-                        fields.push(f);
+                        fields.push(field.clone());
                     }
                 }
-                a.fields = fields;
-                let mut cs = inherited_constraints;
-                cs.extend(a.constraints.drain(..));
-                a.constraints = cs;
+                constraints.extend(ancestor.constraints.iter().cloned());
             }
+            action.fields = fields;
+            action.constraints = constraints;
         }
         out
     }
