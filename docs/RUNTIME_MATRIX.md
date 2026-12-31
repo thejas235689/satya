@@ -1,5 +1,9 @@
 # Satya native runtime results
 
+The latest [complete pinned rerun](runtime-audit/README.md) at source revision
+`dd1930038` records 332 pass, 410 fail, and 537 unsupported across the same
+1,279 seeded executions. The detailed table below is the historical baseline.
+
 The complete [pinned upstream suite](https://github.com/psstools/pss-corpus/tree/c8d5f37400fa77fde22a1a52455936f990c142a1/compliance)
 ran against the Linux release build for the portable campaign change. All
 197 tests were included. The upstream checker scored 1,279 seeded executions
