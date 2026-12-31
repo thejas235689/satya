@@ -1,0 +1,30 @@
+name: Campaign goal filling
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  directed-model-goals:
+    name: Directed checked model-goal filling
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Satya
+        run: cargo build --locked --release
+      - name: Run actual directed campaigns and continuation
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 tests/campaign/goal_fill.py 2>&1 | tee satya-goal-fill.log
+      - name: Upload test transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: satya-goal-fill
+          path: satya-goal-fill.log
+          if-no-files-found: warn
