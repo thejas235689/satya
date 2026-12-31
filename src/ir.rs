@@ -298,6 +298,8 @@ pub struct AddrRegion {
 
 #[derive(Debug, Clone, Default)]
 pub struct Model {
+    pub annotation_types: HashMap<String, TypeDecl>,
+    pub annotations: Vec<AnnotationUse>,
     pub constants: HashMap<String, i64>,
     pub enums: HashMap<String, Vec<String>>,
     pub types: HashMap<String, DataType>,
@@ -333,6 +335,70 @@ pub struct Model {
     /// `pkg::A1` only when the package exports it, so this is what decides
     /// whether a cross-package `do pkg::A1` resolves.
     pub exports: Vec<String>,
+}
+
+// A package extension applies to its imported enum, even when an unrelated
+// component declares a local enum with the same name. Qualify only colliding
+// component types so unambiguous models keep their public keys.
+fn scope_local_enums(file: &SourceFile) -> std::borrow::Cow<'_, SourceFile> {
+    use std::collections::HashSet;
+    type Owners = HashMap<String, HashSet<String>>;
+    fn index(items: &[Item], owners: &mut Owners) {
+        for item in items {
+            match item {
+                Item::Package(p) => index(&p.items, owners),
+                Item::Enum(e) if !e.is_extend => {
+                    owners.entry(e.name.clone()).or_default().insert(String::new());
+                }
+                Item::Component(c) => {
+                    for i in &c.items {
+                        if let CompItem::Enum(e) = i {
+                            if !e.is_extend {
+                                owners.entry(e.name.clone()).or_default().insert(c.name.clone());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn qualify_items(items: &mut [Item], owners: &Owners) {
+        for item in items {
+            match item {
+                Item::Package(p) => qualify_items(&mut p.items, owners),
+                Item::Component(c) => {
+                    let local = |n: &str| owners.get(n).is_some_and(|set| set.contains(&c.name));
+                    let update = |m: &mut Member| {
+                        let path = &mut m.ty.path;
+                        if path.segments.len() == 1 && local(path.last()) {
+                            path.segments.insert(0, c.name.clone());
+                        }
+                    };
+                    for i in &mut c.items {
+                        match i {
+                            CompItem::Enum(e) if local(&e.name) => {
+                                e.name = format!("{}::{}", c.name, e.name);
+                            }
+                            CompItem::Member(m) => update(m),
+                            CompItem::Struct(s) => s.members.iter_mut().for_each(update),
+                            CompItem::Action(a) => a.members.iter_mut().for_each(update),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut owners = Owners::new();
+    index(&file.items, &mut owners);
+    owners.retain(|_, set| set.len() > 1);
+    let mut result = std::borrow::Cow::Borrowed(file);
+    if !owners.is_empty() {
+        qualify_items(&mut result.to_mut().items, &owners);
+    }
+    result
 }
 
 impl Model {
@@ -459,6 +525,8 @@ impl Model {
     }
 
     pub fn lower(file: &SourceFile) -> PssResult<Model> {
+        let scoped = scope_local_enums(file);
+        let file = scoped.as_ref();
         let mut lw = Lowerer::default();
         // Covergroups are indexed before lowering so an action's instance
         // (`cg inst1 (x);`) can be bound while its members are lowered.
@@ -517,7 +585,11 @@ impl Model {
                     return Err(PssError::plain(format!("duplicate enum name or value for {key}")));
                 }
                 *next = value + 1;
-                lw.model.enum_values.insert(v.clone(), value as i64);
+                if e.name.contains("::") {
+                    lw.model.enum_values.entry(v.clone()).or_insert(value as i64);
+                } else {
+                    lw.model.enum_values.insert(v.clone(), value as i64);
+                }
                 lw.model.enum_values.insert(key, value as i64);
             }
         }
@@ -530,6 +602,7 @@ impl Model {
         }
         lw.model.covergroups = file.covergroups.clone();
         lw.model.monitors = file.monitors.clone();
+        lw.model.annotations = file.annotations.clone();
         for f in &file.functions {
             // Qualified by the scope that declares it, so `import fpa::*` can
             // select fpa's `value` rather than whichever was declared last.
@@ -840,6 +913,9 @@ impl Lowerer {
                     if !self.model.imports.contains(&path) {
                         self.model.imports.push(path);
                     }
+                }
+                Item::Annotation(t) => {
+                    self.model.annotation_types.insert(qualify(pkg.as_deref(), &t.name), t.clone());
                 }
                 Item::Package(p) => {
                     self.model.packages.push(p.name.clone());
@@ -1199,7 +1275,7 @@ impl Lowerer {
         ) {
             return TypeCategory::Scalar;
         }
-        if let Some(vars) = self.model.enums.get(leaf) {
+        if let Some(vars) = self.model.enums.get(type_name).or_else(|| self.model.enums.get(leaf)) {
             return TypeCategory::Enum(vars.clone());
         }
         if self.raw_types.contains_key(&key) {
@@ -1215,7 +1291,12 @@ impl Lowerer {
     }
 
     fn lower_member(&self, m: &Member) -> Field {
-        let type_name = mangle_type(&m.ty);
+        let qualified = m.ty.path.to_string();
+        let type_name = if self.model.enums.contains_key(&qualified) {
+            qualified
+        } else {
+            mangle_type(&m.ty)
+        };
         let bits = m
             .ty
             .width
@@ -1955,7 +2036,7 @@ fn check_activity(act: &crate::ast::Activity, model: &Model) -> PssResult<()> {
             }
             ActivityStmt::Repeat { body, .. }
             | ActivityStmt::Foreach { body, .. }
-            | ActivityStmt::Atomic(body) => check_activity(body, model)?,
+            | ActivityStmt::Atomic(body) | ActivityStmt::Block(body) => check_activity(body, model)?,
             ActivityStmt::Cover { body: Some(b), .. } => check_activity(b, model)?,
             _ => {}
         }

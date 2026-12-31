@@ -98,6 +98,23 @@ class Campaign(unittest.TestCase):
         self.assertEqual(self.invoke(self.build(cases[0])).stdout.count('"covered"'), 8)
         self.invoke(BIN, "campaign", DEMO / "ip.psf", "-o", cases[0], ok=False)
 
+    def test_reusable_package_bins(self):
+        suite = self.generate("shared", """
+            package shared {
+              covergroup sizes(int len) {
+                bytes: coverpoint len { bins tiny = [1..2]; bins max = [8]; }
+              }
+            }
+            component pss_top {
+              import shared::*;
+              action ship { rand int in [1..8] n; sizes port(.len(n)); }
+              action test { activity { do ship; } }
+            }""", "--axis", "ship.n=bins")
+        data = json.loads((suite / "manifest.json").read_text())
+        self.assertEqual(data["planned"], 3)
+        self.assertEqual({case["scenario"]["steps"][0]["fields"]["n"]
+                          for case in data["cases"]}, {1, 2, 8})
+
     def test_independent_occurrences(self):
         suite = self.generate("independent", DEMO / "dma.psf",
                               "--axis", "move_dma[0].beats=1,16", "--axis", "move_dma[1].beats=2,15",
@@ -112,6 +129,26 @@ class Campaign(unittest.TestCase):
         self.assertEqual(self.invoke(self.build(suite)).stdout.count('"covered"'), 4)
         unused = self.generate("unused", DEMO / "dma.psf", "--axis", "move_dma[2].beats=4", ok=False)
         self.assertFalse((unused / "campaign.c").exists())
+
+    def test_joint_handle_constraints(self):
+        model = """component pss_top {
+            action emit { rand bit[4] val; }
+            action test {
+                emit a, b, c;
+                constraint { a.val < b.val; b.val < c.val; }
+                activity { parallel { a; b; } c; }
+            }
+        }"""
+        suite = self.generate("ordered", model, "--axis", "emit[0].val=13",
+                              "--axis", "emit[1].val=14", "--skew-us", "-1,0,1")
+        data = json.loads((suite / "manifest.json").read_text())
+        self.assertEqual(data["planned"], 3)
+        for case in data["cases"]:
+            self.assertEqual([s["fields"]["val"] for s in case["scenario"]["steps"]], [13, 14, 15])
+        rejected = self.generate("reverse", model, "--axis", "emit[0].val=13",
+                                 "--axis", "emit[1].val=5", ok=False)
+        self.assertFalse((rejected / "campaign.c").exists())
+        self.assertEqual(json.loads((rejected / "manifest.json").read_text())["planned"], 0)
 
     def test_multi_step_overlap_and_join(self):
         suite = self.generate("lanes", """

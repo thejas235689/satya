@@ -11,7 +11,7 @@ import sys
 
 # These are external instrumented PSS models, not Satya-authored expectations.
 # This subset must not be mistaken for the full L0 tier.
-EXPECTED = {
+SINGLE_SEED = {
     "L0.act.single.001",
     "L0.bool.n.001",
     "L0.dec.int32.001",
@@ -35,6 +35,19 @@ EXPECTED = {
 }
 
 
+# Each direct-handle model must run every seed declared upstream, including
+# assignments near the edge of the domain. Check exact membership below.
+EXPECTED = {model: 1 for model in SINGLE_SEED}
+EXPECTED.update({
+    "act.constraint.001": 128,
+    "act.lookahead.001": 32,
+    "act.solve.order.001": 8,
+    "act.solve.reset.001": 16,
+    "act.traverse.bodiless.001": 16,
+    "act.with.order.001": 16,
+})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path, help="path to the pinned corpus checkout")
@@ -54,14 +67,18 @@ def main():
         return result.returncode
     report = json.loads((args.output / "report" / "report.json").read_text(encoding="utf-8"))
     rows = report["results"]
-    ids = [row["job"].rsplit("/seed-", 1)[0] for row in rows]
-    if len(ids) != len(EXPECTED) or set(ids) != EXPECTED:
-        print(f"wrong runtime gate selection: expected {sorted(EXPECTED)}, got {ids}", file=sys.stderr)
+    ids = [row["job"] for row in rows]
+    expected = {f"{model}/seed-{seed}" for model, count in EXPECTED.items()
+                for seed in range(1, count + 1)}
+    if len(ids) != len(expected) or set(ids) != expected:
+        print(f"wrong selection: missing {sorted(expected - set(ids))}, "
+              f"unexpected {sorted(set(ids) - expected)}, "
+              f"duplicates {len(ids) - len(set(ids))}", file=sys.stderr)
         return 1
     if any(row["verdict"] != "PASS" for row in rows):
         print("runtime gate reported a result other than PASS", file=sys.stderr)
         return 1
-    print(f"External Satya runtime gate: {len(rows)}/{len(EXPECTED)} passed")
+    print(f"External Satya runtime gate: {len(rows)}/{len(expected)} passed across {len(EXPECTED)} models")
     return 0
 
 

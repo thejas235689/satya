@@ -15,6 +15,7 @@ fn activity(a: &Activity, model: &Model) -> PssResult<()> {
         }
         match stmt {
             St::Do(_) => (),
+            St::Block(body) => activity(body, model)?,
             St::DoConstrained { action, .. }
                 if model
                     .actions
@@ -84,6 +85,26 @@ pub(super) fn validate_model(model: &Model) -> PssResult<()> {
                 )
             }) {
                 return Err(PssError::plain("put claims on campaign leaf actions"));
+            }
+            // The joint solver projects one level of named scalar leaf
+            // handles. Never accept unresolved paths into a nested activity.
+            if !a.constraints.is_empty()
+                && a.fields.iter().any(|f| {
+                    f.array.is_some()
+                        || (f.category != TypeCategory::Scalar
+                            && !model.actions.get(&f.type_name).is_some_and(|leaf| {
+                                leaf.activity.is_none()
+                                    && leaf.fields.iter().all(|child| {
+                                        child.category == TypeCategory::Scalar
+                                            && child.array.is_none()
+                                            && child.kind == FieldKind::Rand
+                                    })
+                            }))
+                })
+            {
+                return Err(PssError::plain(format!(
+                    "{}: joint constraints require scalar fields or direct random scalar leaf handles", a.name
+                )));
             }
             activity(act, model)?;
         }

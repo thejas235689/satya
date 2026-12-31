@@ -74,6 +74,18 @@ Try opposite directions and distinct burst sizes on two simultaneous channels.
   -o target/asymmetric
 ```
 
+## Constrain several transfers together
+
+When an enclosing action constrains named leaf handles, the solver can plan
+their random scalar fields together. For instance, declare `emit a, b, c;`,
+constrain `a.val < b.val` and `b.val < c.val`, and traverse the three handles.
+For 4-bit fields, goals `emit[0].val=13` and `emit[1].val=14` force the last
+value to 15. A goal of 5 for the second value leaves the tuple unfilled.
+The [regression](../tests/campaign/run.py) checks both cases. Use distinct
+handles for independently constrained occurrences. Nested compound handles,
+arrayed handles and arbitrary lookahead through conditional paths are outside
+this joint solve. Repeated visits can reuse the same planned assignment.
+
 ## Debug a failure and refill coverage
 
 Run a single case by passing its decimal ID to the generated executable.
