@@ -1,0 +1,57 @@
+name: Observed RTL coverage closure
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  observed-rtl-closure:
+    name: Real Satya / Z3 targeted fill and Verilator pin evidence
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build CLI and install pinned solver/simulator tools
+        run: |
+          cargo build --locked --release
+          python -m pip install "z3-solver==4.15.4.0" "verilator==5.54.0"
+          z3 --version
+          verilator-cli --version
+      - name: Require scoreboard unit tests
+        run: python tests/coverage_closure/test_benchmark.py
+      - name: Execute healthy designs and two real RTL fault controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tests/coverage_closure/benchmark.py --verilator verilator-cli \
+            --out satya-observed-evidence | tee observed-benchmark.log
+      - name: Independently repeat first seed and compare semantic evidence
+        run: |
+          python tests/coverage_closure/benchmark.py --verilator verilator-cli \
+            --variant healthy --seeds 1 --out satya-observed-repeat
+          python tests/coverage_closure/compare_repeat.py \
+            satya-observed-evidence/healthy-1 satya-observed-repeat/healthy-1 \
+            --out observed-repeat.json
+      - name: Retain actual model witnesses, pin logs, coverage and runtime metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: satya-observed-rtl-closure
+          path: |
+            observed-benchmark.log
+            observed-repeat.json
+            satya-observed-evidence/**
+            satya-observed-repeat/**
+            !**/obj/**
+          if-no-files-found: warn

@@ -1,0 +1,6 @@
+test	baseline_verdict	candidate_verdict	seeds
+constraint.soft_priority_decl.001	FAIL	PASS	16
+constraint.soft_priority_extension.001	FAIL	PASS	16
+constraint.soft_priority_with.001	FAIL	PASS	16
+proc.expr.cast.precedence.001	UNSUPPORTED	PASS	1
+types.cast.constraint.001	FAIL	PASS	1

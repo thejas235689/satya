@@ -139,6 +139,7 @@ impl FieldSig {
             });
             return FieldSig { bits, unsigned: u };
         }
+        if let Some(sig) = model.enum_signature(type_name) { return sig; }
         // A `typedef` alias: the width may sit on the alias (`typedef bit[64]
         // u64_t;`), so take it from there when the field has none of its own.
         if let Some(tr) = model
@@ -333,6 +334,8 @@ pub struct Model {
     /// Declared enum variant values, `Enum::VARIANT` -> value (PSS 12.4).
     /// Variants without an explicit value take the previous one + 1.
     pub enum_values: std::collections::HashMap<String, i64>,
+    /// Explicit integer base widths and signedness for enumeration types.
+    pub enum_signatures: HashMap<String, FieldSig>,
     /// `export target c::A1;` declarations, as `<pkg>::<leaf>` (PSS 22.4).
     /// An action of a component is nameable from outside its package as
     /// `pkg::A1` only when the package exports it, so this is what decides
@@ -405,6 +408,24 @@ fn scope_local_enums(file: &SourceFile) -> std::borrow::Cow<'_, SourceFile> {
 }
 
 impl Model {
+    /// Canonical enum type: exact name or a known package alias only.
+    pub fn enum_key(&self, name: &str) -> Option<&str> {
+        if let Some((key, _)) = self.enums.get_key_value(name) { return Some(key); }
+        let alias = self.qual_index.get(name)?;
+        self.enums.get_key_value(alias).map(|(key, _)| key.as_str())
+    }
+
+    pub fn enum_item_value(&self, ty: &str, item: &str) -> Option<i64> {
+        let key = self.enum_key(ty)?;
+        if !self.enums.get(key)?.iter().any(|v| v == item) { return None; }
+        self.enum_values.get(&format!("{key}::{item}")).copied()
+    }
+
+    pub fn enum_signature(&self, ty: &str) -> Option<FieldSig> {
+        let key = self.enum_key(ty)?;
+        self.enum_signatures.get(key).copied()
+    }
+
     /// Resolve a possibly package- or component-qualified name to its canonical
     /// key: exact qualified match first, then the leaf name.
     pub fn resolve(&self, name: &str) -> String {
@@ -567,9 +588,27 @@ impl Model {
             let (next, limits, seen) = sequences.entry(&e.name).or_insert_with(||
                 (0i128, (i64::MIN as i128, i64::MAX as i128), std::collections::HashSet::new()));
             if let Some(base) = &e.integer_base {
-                let unsigned = builtin_unsigned(&base.name()).unwrap_or(false);
-                let width = base.width.as_ref().and_then(|w| w.eval_const(&|n| lw.model.constants.get(n).copied()))
-                    .unwrap_or(if base.name() == "bit" { 1 } else { 32 }).clamp(1, 64);
+                let base_name = base.name();
+                let (default_width, unsigned) = crate::ast::integer_cast_signature(&base_name)
+                    .ok_or_else(|| PssError::plain(format!("enum {} requires an integer base type, got {base_name}", e.name)))?;
+                if base_name == "bool" {
+                    return Err(PssError::plain(format!("enum {} requires an integer base type", e.name)));
+                }
+                let width = match &base.width {
+                    Some(w) => w.eval_const(&|n| lw.model.constants.get(n).copied())
+                        .ok_or_else(|| PssError::plain(format!("enum {} base width must be constant", e.name)))?,
+                    None => i64::from(default_width),
+                };
+                if !(1..=64).contains(&width) {
+                    return Err(PssError::plain(format!("enum {} base width outside Satya's 1..64-bit subset", e.name)));
+                }
+                let sig = FieldSig { bits: Some(width), unsigned };
+                if let Some(prior) = lw.model.enum_signatures.get(&e.name) {
+                    if prior.bits != sig.bits || prior.unsigned != sig.unsigned {
+                        return Err(PssError::plain(format!("enum {} extension changes base type", e.name)));
+                    }
+                }
+                lw.model.enum_signatures.insert(e.name.clone(), sig);
                 let bound = 1i128 << (width - i64::from(!unsigned));
                 *limits = (if unsigned { 0 } else { -bound }, bound - 1);
             }
@@ -578,6 +617,7 @@ impl Model {
                 let value = match declared {
                     None => *next,
                     Some(x) => x.eval_const(&|n| lw.model.enum_values.get(&format!("{}::{}", e.name, n))
+                        .or_else(|| if n.contains("::") { lw.model.enum_values.get(n) } else { None })
                         .or_else(|| lw.model.constants.get(n)).copied())
                         .ok_or_else(|| PssError::plain(format!("nonconstant enum item {key}")))? as i128,
                 };

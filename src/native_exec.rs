@@ -371,6 +371,23 @@ impl State<'_> {
                     .map(|v| Value::Number(i128::from(*v)))
                     .ok_or_else(|| format!("runtime unsupported: unreadable value {name}"))
             }
+            Expr::Cast(ty, arg) => {
+                let value = eval(arg)?;
+                if ty == "bool" { return Ok(Value::Bool(value.truth()?)); }
+                let (width, unsigned) = crate::ast::integer_cast_signature(ty)
+                    .ok_or_else(|| format!("runtime unsupported: native cast target {ty}"))?;
+                let n = match value {
+                    Value::Bool(v) => i128::from(v),
+                    Value::Number(n) => n,
+                    _ => return Err("runtime unsupported: native nonnumeric cast operand".into()),
+                };
+                let modulus = 1i128 << width;
+                let raw = n & (modulus - 1);
+                let result = if !unsigned && raw & (1i128 << (width - 1)) != 0 {
+                    raw - modulus
+                } else { raw };
+                Ok(Value::Number(result))
+            }
             Expr::Unary(op, arg) => {
                 let value = eval(arg)?;
                 match op.as_str() {

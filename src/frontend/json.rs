@@ -72,6 +72,7 @@ pub fn model_from_json(src: &str) -> PssResult<Model> {
         imports: Vec::new(),
         typedefs: std::collections::HashMap::new(),
         enum_values: std::collections::HashMap::new(),
+        enum_signatures: HashMap::new(),
         exports: Vec::new(),
     };
 

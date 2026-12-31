@@ -1816,6 +1816,12 @@ impl Parser {
 
     /// One constraint body item: an `if`/`else` constraint, or an expression.
     fn parse_constraint_body_item(&mut self) -> PssResult<Expr> {
+        // PSS 3.1 13.1.12: preserve legal soft items inside named or
+        // inline constraint sets. The solver separates their priorities.
+        if self.eat_ident("soft") {
+            let item = self.parse_constraint_body_item()?;
+            return Ok(Expr::Call("__soft".into(), vec![item]));
+        }
         // `unique { a, b, c };` or `unique { arr };` (PSS 16.1.5): every listed
         // value must differ. It used to be parsed as junk and dropped.
         if self.at_ident("unique") {
@@ -3921,12 +3927,28 @@ impl Parser {
             } else {
                 String::new()
             };
-            if self.peek_at(2).is_punct(")") && starts_expr(self.peek_at(3)) {
+            if self.peek_at(2).is_punct(")") && starts_expr(self.peek_at(3))
+                && (!matches!(&self.peek_at(3).kind, TokKind::Punct(op) if op == "-" || op == "+")
+                    || crate::ast::integer_cast_signature(&ident).is_some()
+                    || matches!(ident.as_str(), "bool" | "float32" | "float64")
+                    || self.typedefs.contains_key(&ident)) {
                 self.bump(); // (
                 let ty = self.expect_ident()?;
                 self.expect_punct(")")?;
                 let e = self.parse_unary()?;
                 return Ok(Expr::Cast(ty, Box::new(e)));
+            }
+            if self.peek_at(2).is_punct("::") {
+                let save = self.pos;
+                self.bump();
+                if let Ok(path) = self.parse_scoped_path() {
+                    if self.eat_punct(")") && starts_expr(self.peek())
+                        && !matches!(&self.peek().kind, TokKind::Punct(op) if op == "-" || op == "+") {
+                        let e = self.parse_unary()?;
+                        return Ok(Expr::Cast(path.segments.join("::"), Box::new(e)));
+                    }
+                }
+                self.pos = save;
             }
             // `(ref T)expr` — a cast to a reference type (LRM Example 27).
             if ident == "ref"
@@ -3941,7 +3963,7 @@ impl Parser {
                 let e = self.parse_unary()?;
                 return Ok(Expr::Cast(format!("ref {}", inner), Box::new(e)));
             }
-            if self.peek_at(2).is_punct("[") {
+            if matches!(ident.as_str(), "bit" | "int") && self.peek_at(2).is_punct("[") {
                 // `(bit[N])expr` — save the position so a non-cast `(a[i])`
                 // is not mistaken for one.
                 let save = self.pos;
@@ -3950,7 +3972,9 @@ impl Parser {
                 if self.eat_punct("[") {
                     if let Ok(n) = self.parse_expr(0) {
                         if self.eat_punct("]") && self.eat_punct(")") {
-                            let ty = format!("{}[{}]", ident, crate::solver::render_expr(&n));
+                            let width = n.eval_const(&|_| None).map(|v| v.to_string())
+                                .unwrap_or_else(|| crate::solver::render_expr(&n));
+                            let ty = format!("{}[{}]", ident, width);
                             let e = self.parse_unary()?;
                             return Ok(Expr::Cast(ty, Box::new(e)));
                         }
@@ -4597,8 +4621,8 @@ fn rhs_into_in(lhs: Expr, rhs: Expr) -> Expr {
 
 fn starts_expr(t: &Token) -> bool {
     match &t.kind {
-        TokKind::Ident(_) | TokKind::Int(_) | TokKind::Str(_) | TokKind::Template(_) => true,
-        TokKind::Punct(p) => p == "(" || p == "!" || p == "-",
+        TokKind::Ident(_) | TokKind::Int(_) | TokKind::Float(_) | TokKind::Str(_) | TokKind::Template(_) => true,
+        TokKind::Punct(p) => matches!(p.as_str(), "(" | "!" | "-" | "+" | "~"),
         _ => false,
     }
 }

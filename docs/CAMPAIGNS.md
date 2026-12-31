@@ -185,15 +185,36 @@ python3 -m pip install "verilator==5.54.0"
 VERILATOR=verilator-cli bash tests/campaign/rtl.sh target/dma-rtl-evidence
 ```
 
-The monitor samples actual DUT beat and completion pins, and reads back all
+The monitor samples actual DUT start, beat and completion pins, and reads back all
 32 words per lane, including untouched words. The independent Python
 scoreboard compares those observations with the campaign manifest.
-Coverage credit requires both lanes to pass data, address, order, completion,
-readback and measured skew checks. The denominator is fixed at 24
+Coverage credit requires both lanes to pass command acceptance, exact first-beat latency, data, address, order, completion, readback and measured skew checks. The denominator is fixed at 24
 (4 lengths × 2 directions × 3 launch spacings, measured in simulation cycles),
 with 48 verified lane transfers. The negative test removes a case and corrupts
 a memory record, requiring two bins to be removed. Replay reruns only those
 two case IDs using the same manifest and must recover all 24 bins.
+
+The independent RTL driver opts into distinct nonzero source words in BOTH
+banks, with distinct values by case, lane and word. The original zero-filled
+reverse bank made a hardwired-zero reverse transfer observationally
+indistinguishable from a correct copy. Four supplemental asymmetric cases
+exercise opposite directions, unequal lengths, boundary addresses and skew;
+they are checked independently and never inflate the 24 campaign bins.
+The checker also requires the first beat exactly one cycle after the
+pin-observed accepted command, so a common delay across both lanes cannot
+hide behind a correct relative skew.
+
+The regression additionally compiles and runs six independently mutated
+copies of the DUT: reverse data forced to zero, omitted forward memory
+write, lane data aliasing, wrong offset, early completion, and common
+first-beat latency. Each mutant must build and execute successfully, emit a
+complete command/readback inventory, and fail the independent checker for
+a concrete case. A compile error, timeout, malformed trace or missing
+output is an infrastructure failure, never a mutation kill. The generated
+`mutation.json` records each verdict and concrete case evidence; the CI
+artifact includes all mutation build and pin-trace logs. This measures the
+reference fixture, not arbitrary DUT mutation coverage or full PSS/UVM
+conformance.
 The reports preserve the pending IDs and explicit errors.
 
 This is a small synthetic reference DUT, not an AXI DMA implementation or

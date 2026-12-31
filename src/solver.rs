@@ -72,6 +72,9 @@ pub struct SolveReport {
     /// that made the summary contradict its own detail.
     pub unevaluated: Vec<String>,
     pub notes: Vec<String>,
+    /// Preferences retained by the bounded seeded search, not an optimality proof.
+    pub soft_retained: usize,
+    pub soft_total: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,13 +324,19 @@ impl Domain {
         // reported a conflict for a perfectly satisfiable model. So while the
         // placeholder is untouched, the constraint's own upper bound is used
         // instead of the placeholder's, capped only by what the type can hold;
-        // the lower bound is kept, since the placeholder's floor of 0 is the
-        // type's floor as well.
-        let cur_hi = match self.soft_hi.take() {
+        // an explicit negative interval also replaces the sampling floor.
+        let placeholder = self.soft_hi.take();
+        let cur_hi = match placeholder {
             Some(ceiling) => ceiling.min(dhi),
             None => self.hi,
         };
-        let cur_lo = self.lo;
+        // The nonnegative sampling seed is not a signed type's floor.
+        // An explicit negative interval uses the signed declared minimum.
+        let cur_lo = match placeholder {
+            Some(ceiling) if hi < 0 || lo < 0 && lo != i64::MIN =>
+                self.lo.min(dlo.max(-ceiling - 1)),
+            _ => self.lo,
+        };
         // Narrow to the request *and* to the declared type: a constraint can
         // only ever narrow a domain, never widen it past its declared width.
         let nlo = cur_lo.max(lo).max(dlo);
@@ -478,6 +487,7 @@ impl Rng {
 
 /// A resolved execution environment: constants and enum-variant indices.
 pub struct Env<'a> {
+    model: &'a Model,
     pub constants: &'a HashMap<String, i64>,
     pub variants: HashMap<String, i64>,
     /// The run's seed, so `urandom()` varies between seeds.
@@ -489,11 +499,24 @@ pub struct Env<'a> {
 impl<'a> Env<'a> {
     pub fn new(model: &'a Model) -> Self {
         let mut variants = HashMap::new();
-        for vars in model.enums.values() {
-            for (i, v) in vars.iter().enumerate() {
-                // A declared `= value` wins (PSS 12.4); otherwise position.
-                let declared = model.enum_values.get(v).copied().unwrap_or(i as i64);
-                variants.entry(v.clone()).or_insert(declared);
+        let mut ambiguous = HashSet::new();
+        for (ty, names) in &model.enums {
+            for (i, v) in names.iter().enumerate() {
+                let declared = model.enum_item_value(ty, v).unwrap_or(i as i64);
+                variants.insert(format!("{ty}::{v}"), declared);
+                if let Some(old) = variants.insert(v.clone(), declared) {
+                    if old != declared { ambiguous.insert(v.clone()); }
+                }
+            }
+        }
+        for name in ambiguous { variants.remove(&name); }
+        for (qualified, canonical) in &model.qual_index {
+            if let Some(names) = model.enums.get(canonical) {
+                for name in names {
+                    if let Some(value) = model.enum_item_value(canonical, name) {
+                        variants.insert(format!("{qualified}::{name}"), value);
+                    }
+                }
             }
         }
         let mut type_bits = HashMap::new();
@@ -527,9 +550,10 @@ impl<'a> Env<'a> {
         // Its width is its base type's; the base type is not retained in the
         // model, so the default integer width is used (PSS 12.4).
         for name in model.enums.keys() {
-            type_bits.insert(name.clone(), 32);
+            let width = model.enum_signature(name).and_then(|sig| sig.bits).unwrap_or(32);
+            type_bits.insert(name.clone(), width);
             let leaf = name.rsplit("::").next().unwrap_or(name).to_string();
-            type_bits.entry(leaf).or_insert(32);
+            type_bits.entry(leaf).or_insert(width);
         }
         // `typedef bit[24] word24_t;` — the alias was kept only in the parser,
         // so `sizeof_s<word24_t>` evaluated to 0 (PSS 12.2, 24.10.2).
@@ -548,6 +572,7 @@ impl<'a> Env<'a> {
             }
         }
         Env {
+            model,
             seed: 0,
             type_bits,
             constants: &model.constants,
@@ -618,6 +643,14 @@ pub fn eval(expr: &Expr, values: &BTreeMap<String, i64>, env: &Env) -> Option<i6
                 }
                 return env.lookup(n);
             }
+            let qualified = p.segments.join("::");
+            if let Some(v) = env.lookup(&qualified) { return Some(v); }
+            // A named enum item must not borrow a similarly named constant
+            // from a different enum. Preserve the legacy relative-field
+            // fallback only for paths not naming a known enum item.
+            if env.model.enums.values().any(|items| items.contains(p.segments.last().unwrap())) {
+                return None;
+            }
             // State history is an exact pool snapshot, never a fallback to
             // an ordinary payload with the same trailing field name.
             if p.segments.iter().any(|s| s == "prev" || s == "next") {
@@ -659,23 +692,20 @@ pub fn eval(expr: &Expr, values: &BTreeMap<String, i64>, env: &Env) -> Option<i6
             }
             let v = eval(e, values, env)?;
             match op.as_str() {
-                "-" => Some(-v),
+                "-" => v.checked_neg(),
                 "+" => Some(v),
                 "!" => Some(if v == 0 { 1 } else { 0 }),
                 "~" => Some(!v),
                 _ => None,
             }
         }
-        // A cast applies the target type's width to the value (PSS 8.4):
-        // `(bit[8])300` is 44. An untyped cast (`(int)`) is a no-op.
-        Expr::Cast(ty, e) => {
-            let v = eval(e, values, env)?;
-            let bits = cast_width(ty);
-            match bits {
-                Some(n) if n > 0 && n < 64 => Some(v & ((1i64 << n) - 1)),
-                Some(n) if n >= 64 => Some(v),
-                _ => Some(v),
+        Expr::Cast(ty, operand) => {
+            if let Some(f) = crate::ast::literal_float(operand) {
+                if ty == "bool" { return Some(i64::from(f != 0.0)); }
+                return cast_target(ty, crate::ast::float_literal_integer(f)?, env.model, 0);
             }
+            let v = eval(operand, values, env)?;
+            cast_target(ty, v, env.model, 0)
         }
         // `x in {a, b, c}` and `x in [lo..hi]` as *expressions* (8.5.9). They
         // existed only as constraint atoms, so in an exec body
@@ -1251,11 +1281,29 @@ pub fn solve_with(
 
 pub(crate) fn solve_with_text(model: &Model, action: &Action, seed: u64, extra: &[Expr],
     bindings: &BTreeMap<String, i64>, text: &BTreeMap<String, String>) -> SolveReport {
-    solve_impl(model, action, seed, extra, bindings, text, true)
+    let initial = solve_impl(model, action, seed, extra, bindings, text, None);
+    let count = initial.soft_total;
+    let checked = |r: &SolveReport| r.satisfied == r.total
+        && r.unsupported.is_empty() && r.unevaluated.is_empty();
+    if count == 0 || checked(&initial) || count > 64 { return initial; }
+
+    // Start with the hard model. Greedily retain preferences from highest
+    // to lowest priority, checking every tentative assignment against all
+    // retained and hard atoms. A seeded solver failure is NOT an UNSAT proof.
+    let mut retained = std::collections::BTreeSet::new();
+    let mut best = solve_impl(model, action, seed, extra, bindings, text, Some(&retained));
+    if !checked(&best) { return best; }
+    for index in (0..count).rev() {
+        retained.insert(index);
+        let trial = solve_impl(model, action, seed, extra, bindings, text, Some(&retained));
+        if checked(&trial) { best = trial; } else { retained.remove(&index); }
+    }
+    best.notes.push(format!("{} of {} preferences retained by bounded seeded search (not an UNSAT proof)", retained.len(), count));
+    best
 }
 
-/// `allow_soft` false means the soft constraints are left out — used by the
-/// retry when a preference conflicts with a hard constraint (16.1.4).
+/// Solve once with selected optional preferences. Calling with an empty set
+/// solves the hard model; None tries all preferences in one fast pass.
 fn solve_impl(
     model: &Model,
     action: &Action,
@@ -1263,7 +1311,7 @@ fn solve_impl(
     extra: &[Expr],
     bindings: &BTreeMap<String, i64>,
     text: &BTreeMap<String, String>,
-    allow_soft: bool,
+    selected_soft: Option<&std::collections::BTreeSet<usize>>,
 ) -> SolveReport {
     let mut env = Env::for_action(model, action);
     env.seed = seed;
@@ -1280,8 +1328,17 @@ fn solve_impl(
     }
     let mut strings = strings::Strings::default();
     strings.register(model, &action.fields, "", text, &mut vars, 0);
-    let (mut constraints, mut soft_constraints, forall_unevaluated) =
-        collect_constraints(model, action, &vars, extra, allow_soft);
+    let (mut constraints, mut soft_constraints, mut forall_unevaluated) =
+        collect_constraints(model, action, &vars, extra, true);
+    let soft_total = soft_constraints.len();
+    if soft_total > 64 {
+        soft_constraints.clear();
+        forall_unevaluated.push("more than 64 soft preferences exceed bounded solver subset".into());
+    } else if let Some(selected) = selected_soft {
+        soft_constraints = soft_constraints.into_iter().enumerate()
+            .filter_map(|(i, e)| selected.contains(&i).then_some(e)).collect();
+    }
+    let soft_retained = soft_constraints.len();
     strings.lower(constraints.iter_mut().chain(&mut soft_constraints), &mut vars);
     // Preserve Satya's historical fixture defaults only when the corresponding
     // intrinsic claim field has no model constraint or explicit pre-solve binding.
@@ -1300,7 +1357,7 @@ fn solve_impl(
     // Soft atoms come after the hard ones, so `soft_from` marks where they
     // begin and a failure past it is a dropped preference, not an error.
     let mut atoms = extract_atoms(&constraints, &vars, &env);
-    let soft_from = atoms.len();
+    let _soft_from = atoms.len();
     if !soft_constraints.is_empty() {
         atoms.extend(extract_atoms(&soft_constraints, &vars, &env));
     }
@@ -1761,19 +1818,6 @@ fn solve_impl(
         ));
     }
 
-    // A soft constraint that did not survive the solve is a dropped
-    // preference (16.1.4), so the caller retries without it rather than
-    // reporting the model unsatisfiable.
-    let mut soft_failed = 0usize;
-    for atom in atoms.iter().skip(soft_from) {
-        if !check_atom(atom, &check_values, &env, &var_domain) {
-            soft_failed += 1;
-        }
-    }
-    if allow_soft && soft_failed > 0 {
-        return solve_impl(model, action, seed, extra, bindings, text, false);
-    }
-
     SolveReport {
         assignment: Assignment { strings: strings.decode(&mut values), values },
         satisfied,
@@ -1781,6 +1825,8 @@ fn solve_impl(
         unsupported,
         unevaluated,
         notes,
+        soft_total,
+        soft_retained,
     }
 }
 
@@ -2996,7 +3042,7 @@ fn invert_eq(
         Expr::Unary(op, x) if op == "+" => invert_eq(x, target, unknown, values, env),
         // Bitwise complement: `~x == target` means `x == !target`.
         Expr::Unary(op, x) if op == "~" => invert_eq(x, !target, unknown, values, env),
-        Expr::Cast(_, x) => invert_eq(x, target, unknown, values, env),
+        Expr::Cast(_, _) => None,
         Expr::Binary(op, l, r) => {
             let lh = contains_var(l, unknown);
             let rh = contains_var(r, unknown);
@@ -3433,17 +3479,16 @@ fn expand_field(
             let vals: Vec<i64> = variants
                 .iter()
                 .enumerate()
-                .map(|(i, v)| model.enum_values.get(&format!("{}::{}", field.type_name, v))
-                    .or_else(|| model.enum_values.get(v)).copied().unwrap_or(i as i64))
+                .map(|(i, v)| model.enum_item_value(&field.type_name, v).unwrap_or(i as i64))
                 .collect();
             let vmin = vals.iter().copied().min().unwrap_or(0);
             let vmax = vals.iter().copied().max().unwrap_or(0);
             let (lo, hi, allowed) = match fixed {
                 Some(_) => {
-                    let v = field.init.as_ref().and_then(|e| e.eval_const(&|n| model.enum_values
-                        .get(&format!("{}::{}", field.type_name, n))
-                        .or_else(|| model.enum_values.get(n))
-                        .or_else(|| model.constants.get(n)).copied()))
+                    let v = field.init.as_ref().and_then(|e| e.eval_const(&|n|
+                        model.enum_item_value(&field.type_name, n)
+                            .or_else(|| if n.contains("::") { model.enum_values.get(n).copied() } else { None })
+                            .or_else(|| model.constants.get(n).copied())))
                         .unwrap_or_else(|| domain_default(model, field, (vmin, vmax), &vals));
                     (v, v, Some(vals))
                 }
@@ -3460,8 +3505,7 @@ fn expand_field(
                     is_enum: true,
                     decl: None,
                     soft_hi: None,
-                    // An enum's values are signed integers (PSS 12.4).
-                    unsigned: false,
+                    unsigned: field.signature(model).unsigned,
                     empty: false,
                 },
             );
@@ -3721,6 +3765,69 @@ fn expand_forall(
 ///    derived type beats a base type, and otherwise the later one wins
 ///    (16.1.10.1d). We collect action constraints before type constraints, so
 ///    "action beats type" is expressed as a lower level number.
+fn has_soft_marker(expr: &Expr) -> bool {
+    match expr {
+        Expr::Call(name, _) if name == "__soft" => true,
+        Expr::Unary(_, e) | Expr::Cast(_, e) => has_soft_marker(e),
+        Expr::Binary(_, a, b) | Expr::Range(a, b) | Expr::Index(a, b) => has_soft_marker(a) || has_soft_marker(b),
+        Expr::InRange(a, b, c) | Expr::Ternary(a, b, c) | Expr::Slice(a, b, c) =>
+            has_soft_marker(a) || has_soft_marker(b) || has_soft_marker(c),
+        Expr::InSet(a, items) | Expr::Method(a, _, items) => has_soft_marker(a) || items.iter().any(has_soft_marker),
+        Expr::Call(_, items) | Expr::List(items) => items.iter().any(has_soft_marker),
+        Expr::Foreach { iter, body, .. } => has_soft_marker(iter) || has_soft_marker(body),
+        _ => false,
+    }
+}
+
+fn split_soft_items(expr: &Expr, hard: &mut Vec<Expr>, soft: &mut Vec<Expr>, unknown: &mut Vec<String>) {
+    match expr {
+        Expr::Binary(op, a, b) if op == "&&" && (has_soft_marker(a) || has_soft_marker(b)) => {
+            split_soft_items(a, hard, soft, unknown);
+            split_soft_items(b, hard, soft, unknown);
+        }
+        Expr::Call(name, items) if name == "__soft" && items.len() == 1 => soft.push(items[0].clone()),
+        other if has_soft_marker(other) => unknown.push("nested conditional/iterative soft constraint is outside the bounded subset".into()),
+        other => hard.push(other.clone()),
+    }
+}
+
+/// Direct enum-typed field expected context. Do not substitute declared
+/// action variables with similarly named enum items.
+fn qualify_enum_context(expr: &Expr, model: &Model, action: &Action, vars: &BTreeMap<String, Domain>) -> Expr {
+    let field_ty = |e: &Expr| match e {
+        Expr::Path(p) if p.segments.len() == 1 => action.field(p.last())
+            .filter(|f| matches!(f.category, TypeCategory::Enum(_))).map(|f| f.type_name.as_str()),
+        _ => None,
+    };
+    fn item(e: &Expr, ty: &str, model: &Model, vars: &BTreeMap<String, Domain>) -> Expr {
+        match e {
+            Expr::Path(p) if p.segments.len() == 1 && !vars.contains_key(p.last()) =>
+                model.enum_item_value(ty, p.last()).map(Expr::Int).unwrap_or_else(|| e.clone()),
+            Expr::Range(a,b) => Expr::Range(Box::new(item(a,ty,model,vars)),Box::new(item(b,ty,model,vars))),
+            _ => e.clone(),
+        }
+    }
+    let go = |e: &Expr| qualify_enum_context(e, model, action, vars);
+    match expr {
+        Expr::Binary(op, a, b) if matches!(op.as_str(), "==" | "!=") => {
+            let l = if let Some(ty) = field_ty(b) { item(a,ty,model,vars) } else { go(a) };
+            let r = if let Some(ty) = field_ty(a) { item(b,ty,model,vars) } else { go(b) };
+            Expr::Binary(op.clone(),Box::new(l),Box::new(r))
+        }
+        Expr::Binary(op,a,b) => Expr::Binary(op.clone(),Box::new(go(a)),Box::new(go(b))),
+        Expr::Ternary(c,a,b) => Expr::Ternary(Box::new(go(c)),Box::new(go(a)),Box::new(go(b))),
+        Expr::InSet(a, items) if field_ty(a).is_some() => {
+            let ty = field_ty(a).unwrap();
+            Expr::InSet(a.clone(), items.iter().map(|x| item(x,ty,model,vars)).collect())
+        }
+        Expr::InRange(a,b,c) if field_ty(a).is_some() => {
+            let ty = field_ty(a).unwrap();
+            Expr::InRange(a.clone(),Box::new(item(b,ty,model,vars)),Box::new(item(c,ty,model,vars)))
+        }
+        _ => expr.clone(),
+    }
+}
+
 fn collect_constraints(
     model: &Model,
     action: &Action,
@@ -3729,7 +3836,10 @@ fn collect_constraints(
     include_soft: bool,
 ) -> (Vec<Expr>, Vec<Expr>, Vec<String>) {
     let mut regular: Vec<Expr> = Vec::new();
-    let mut soft: Vec<Expr> = Vec::new();
+    let mut action_soft: Vec<Expr> = Vec::new();
+    let mut component_soft: Vec<Expr> = Vec::new();
+    let mut type_soft: Vec<Expr> = Vec::new();
+    let mut inline_soft: Vec<Expr> = Vec::new();
     // (expr, level): level 0 = the action's own context, 1 = a data type's.
     let mut defaults: Vec<(Expr, u8)> = Vec::new();
     let mut disabled: Vec<String> = Vec::new();
@@ -3746,7 +3856,7 @@ fn collect_constraints(
         }
         if c.is_forall {
             match expand_forall(model, action, vars, c) {
-                Ok(es) => regular.extend(es),
+                Ok(es) => for expr in es { split_soft_items(&expr, &mut regular, &mut action_soft, &mut unevaluated); },
                 Err(why) => unevaluated.push(why),
             }
             continue;
@@ -3754,13 +3864,11 @@ fn collect_constraints(
         if c.is_soft {
             // A soft constraint is a preference: it is included while it can be
             // satisfied, and dropped when it conflicts with a hard one.
-            if include_soft {
-                soft.push(c.expr.clone());
-            }
+            action_soft.push(c.expr.clone());
         } else if c.is_default {
             defaults.push((c.expr.clone(), 0));
         } else {
-            regular.push(c.expr.clone());
+            split_soft_items(&c.expr, &mut regular, &mut action_soft, &mut unevaluated);
         }
     }
 
@@ -3774,25 +3882,23 @@ fn collect_constraints(
                 }
                 if c.is_forall {
                     match expand_forall(model, action, vars, c) {
-                        Ok(es) => regular.extend(es),
+                        Ok(es) => for expr in es { split_soft_items(&expr, &mut regular, &mut component_soft, &mut unevaluated); },
                         Err(why) => unevaluated.push(why),
                     }
                     continue;
                 }
                 if c.is_soft {
-                    if include_soft {
-                        soft.push(c.expr.clone());
-                    }
+                    component_soft.push(c.expr.clone());
                 } else {
-                    regular.push(c.expr.clone());
+                    split_soft_items(&c.expr, &mut regular, &mut component_soft, &mut unevaluated);
                 }
             }
         }
     }
 
-    // Inline constraints from `do … with { … }` are always hard.
+    // Inline soft items have highest priority; regular inline items are hard.
     for e in extra {
-        regular.push(e.clone());
+        split_soft_items(e, &mut regular, &mut inline_soft, &mut unevaluated);
     }
 
     // Constraints declared on the types of this action's struct fields — and
@@ -3817,6 +3923,7 @@ fn collect_constraints(
             vars,
             &mut regular,
             &mut defaults,
+            &mut type_soft,
             &mut unevaluated,
         );
     }
@@ -3847,7 +3954,13 @@ fn collect_constraints(
     for (_, (_, e)) in chosen {
         regular.push(e);
     }
-    (regular, soft, unevaluated)
+    // Within each scope source order is increasing priority. A containing
+    // action outranks its subattributes; inline overrides outrank both.
+    let soft = if include_soft {
+        type_soft.into_iter().chain(component_soft).chain(action_soft).chain(inline_soft).collect()
+    } else { Vec::new() };
+    let qualified = |e: &Expr| qualify_enum_context(e, model, action, vars);
+    (regular.iter().map(qualified).collect(), soft.iter().map(qualified).collect(), unevaluated)
 }
 
 /// Verify the hard expressions of a bounded numeric state-planner candidate,
@@ -3892,6 +4005,7 @@ fn collect_type_constraints(
     vars: &BTreeMap<String, Domain>,
     out: &mut Vec<Expr>,
     defaults: &mut Vec<(Expr, u8)>,
+    soft: &mut Vec<Expr>,
     unevaluated: &mut Vec<String>,
 ) {
     if depth > MAX_EXPAND_DEPTH {
@@ -3912,6 +4026,7 @@ fn collect_type_constraints(
             let is_state = t.keyword == "state";
             if is_state { locals.insert("prev".into()); }
             let initial = vars.get(&format!("{path}.initial")).is_some_and(|d| d.lo == 1 && d.hi == 1);
+            let mut own_soft = Vec::new();
             for c in &t.constraints {
                 // PSS 9.3.3/13.3: prev is unresolved on the initial state,
                 // and a state sequencing constraint involving it is vacuous.
@@ -3931,15 +4046,20 @@ fn collect_type_constraints(
                 let e = prefix_paths(&c.expr, &path, &locals, vars);
                 if c.is_default {
                     defaults.push((e, 1));
+                } else if c.is_soft {
+                    own_soft.push(e);
                 } else {
-                    out.push(e);
+                    split_soft_items(&e, out, &mut own_soft, unevaluated);
                 }
             }
             for sub in &t.fields {
                 collect_type_constraints(
-                    model, sub, &path, depth + 1, visited, vars, out, defaults, unevaluated,
+                    model, sub, &path, depth + 1, visited, vars, out, defaults, soft, unevaluated,
                 );
             }
+            if field.kind.is_flow() && !own_soft.is_empty() {
+                unevaluated.push(format!("flow-object soft priority on {path} is outside the bounded subset"));
+            } else { soft.extend(own_soft); }
             visited.pop();
         }
     }
@@ -3991,6 +4111,8 @@ pub(crate) fn prefix_paths(
             items.iter().map(|i| prefix_paths(i, prefix, locals, vars)).collect(),
         ),
         Expr::Cast(t, e) => Expr::Cast(t.clone(), Box::new(prefix_paths(e, prefix, locals, vars))),
+        Expr::Call(name, items) if name == "__soft" => Expr::Call(name.clone(),
+            items.iter().map(|item| prefix_paths(item, prefix, locals, vars)).collect()),
         other => other.clone(),
     }
 }
@@ -4082,18 +4204,41 @@ fn subst_loop_elem(e: &Expr, var: &str, elem: &Expr) -> Expr {
     }
 }
 
-/// The width in bits of a cast target, if it has one.
-fn cast_width(ty: &str) -> Option<u32> {
-    let t = ty.trim();
-    if let Some(rest) = t.strip_prefix("bit[") {
-        return rest.trim_end_matches(']').trim().parse::<u32>().ok();
+pub(crate) fn has_cast(expr: &Expr) -> bool {
+    match expr {
+        Expr::Cast(_, _) => true,
+        Expr::Unary(_, e) => has_cast(e),
+        Expr::Binary(_, a, b) | Expr::Range(a, b) | Expr::Index(a, b) => has_cast(a) || has_cast(b),
+        Expr::InRange(a, b, c) | Expr::Ternary(a, b, c) | Expr::Slice(a, b, c) =>
+            has_cast(a) || has_cast(b) || has_cast(c),
+        Expr::InSet(a, items) | Expr::Method(a, _, items) => has_cast(a) || items.iter().any(has_cast),
+        Expr::Call(_, items) | Expr::List(items) => items.iter().any(has_cast),
+        Expr::Foreach { iter, body, .. } => has_cast(iter) || has_cast(body),
+        _ => false,
     }
-    match t {
-        "bit" => Some(1),
-        "int" | "unsigned" => Some(32),
-        "longint" | "int64" => Some(64),
-        _ => None,
+}
+
+/// Bounded target conversion for scalar integer, Boolean, aliases and enums.
+fn cast_target(ty: &str, value: i64, model: &Model, depth: usize) -> Option<i64> {
+    if depth > 8 { return None; }
+    if let Some(result) = crate::ast::scalar_integer_cast(ty, value) { return Some(result); }
+    if model.enum_key(ty).is_some() {
+        // Explicit enum base type governs conversion. Keep legacy default
+        // signed 32-bit behavior for unbased enums; domain membership is a
+        // separate constraint on the enum-typed field.
+        let sig = model.enum_signature(ty).unwrap_or(crate::ir::FieldSig { bits: Some(32), unsigned: false });
+        return crate::ast::cast_bits(value, u32::try_from(sig.bits?).ok()?, sig.unsigned);
     }
+    if let Some(alias) = model.typedefs.get(ty) {
+        let name = alias.path.segments.join("::");
+        if let Some(w) = &alias.width {
+            let width = u32::try_from(w.eval_const(&|n| model.constants.get(n).copied())?).ok()?;
+            let (_, unsigned) = crate::ast::integer_cast_signature(&name)?;
+            return crate::ast::cast_bits(value, width, unsigned);
+        }
+        return cast_target(&name, value, model, depth + 1);
+    }
+    None
 }
 
 /// True for `arr.sum()` — the only aggregate the standard defines.
