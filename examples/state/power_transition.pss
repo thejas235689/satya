@@ -1,0 +1,26 @@
+// PSS 3.1 state flow: initial value, explicit input/output transitions,
+// then reads sharing the last committed version. No nonstandard state inout.
+enum power_mode_e { OFF, SLEEP, ON };
+state power_state_s {
+    rand power_mode_e mode;
+    constraint initial -> mode == OFF;
+};
+component pss_top {
+    pool power_state_s pwr_pool;
+    bind pwr_pool *;
+    action power_up {
+        input power_state_s curr;
+        output power_state_s next;
+        constraint curr.mode != ON;
+        constraint next.mode == ON;
+    };
+    action reg_access {
+        input power_state_s pwr;
+        rand bit[16] offset;
+        constraint pwr.mode == ON;
+        constraint offset == 12;
+    };
+    action reg_stress_test {
+        activity { repeat (5) { do reg_access; } }
+    };
+};
