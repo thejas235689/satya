@@ -295,6 +295,8 @@ pub struct OverrideDecl {
 pub enum CompItem {
     Import(Path),
     Member(Member),
+    /// Solve-time mutable component scalar (PSS 3.1 9.1.6).
+    Mutable(Member),
     Action(ActionDecl),
     Pool(PoolDecl),
     Bind(BindDecl),

@@ -55,6 +55,7 @@ join_all leaf readers of a pre-existing state. Writes and transition inference
 inside concurrent groups are rejected. Multiple top-level
 pools of the same type may be explicitly bound to distinct action ports.
 Mixed state/non-state flows and resource claims, general concurrent state ownership, hierarchical/repeated component ownership,
-nested payloads, and native target execution are not covered by this subset.
+nested payloads, simultaneous solve-time mutable component state and state-object
+planning, and native target execution are not covered by this subset.
 The generated trace is planning evidence, not execution on a DUT and not
 full PSS 3.1 conformance.

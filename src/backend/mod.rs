@@ -19,6 +19,7 @@
 
 pub mod bench;
 pub mod c;
+mod lifecycle;
 pub mod fw;
 pub mod json;
 pub mod trace;

@@ -619,7 +619,7 @@ pub fn eval(expr: &Expr, values: &BTreeMap<String, i64>, env: &Env) -> Option<i6
                 return env.lookup(n);
             }
             // State history is an exact pool snapshot, never a fallback to
-            // an unrelated field with the same leaf name.
+            // an ordinary payload with the same trailing field name.
             if p.segments.iter().any(|s| s == "prev" || s == "next") {
                 return None;
             }
@@ -1319,7 +1319,7 @@ fn solve_impl(
             Atom::Rel(var, Op::Eq, rhs) => {
                 // x == const  or  x == y
                 if let Some(other) = as_var(rhs) {
-                    if vars.contains_key(&other) {
+                    if vars.contains_key(var) && vars.contains_key(&other) {
                         uf.union(var, &other);
                     } else if let Some(v) = eval(rhs, bindings, &env) {
                         tighten(&mut vars, var, v, v);
@@ -1527,7 +1527,7 @@ fn solve_impl(
                     }
                 }
             }
-            Atom::Unsupported(e) => unsupported.push(render_expr(e)),
+            Atom::Unsupported(_) => {},
         }
     }
 
@@ -1746,52 +1746,10 @@ fn solve_impl(
     let mut satisfied = 0usize;
     let mut total = 0usize;
     for atom in &atoms {
-        match atom {
-            // Not evaluated: recorded separately, never counted in `total`.
-            Atom::Unsupported(e) => unevaluated.push(render_expr(e)),
-            Atom::Implies(ante, cons) => {
-                total += 1;
-                let a = eval(ante, &check_values, &env).unwrap_or(0) != 0;
-                if !a {
-                    satisfied += 1; // vacuously true
-                } else {
-                    let ok = cons.iter().all(|c| check_atom(c, &check_values, &env, &var_domain));
-                    if ok {
-                        satisfied += 1;
-                    } else {
-                        unsupported.push(format!(
-                            "{} -> {}",
-                            render_expr(ante),
-                            cons
-                                .iter()
-                                .map(|c| render_atom(c, &class_domain))
-                                .collect::<Vec<_>>()
-                                .join(" && ")
-                        ));
-                    }
-                }
-            }
-            Atom::General(l, op, r) => {
-                match (eval(l, &check_values, &env), eval(r, &check_values, &env)) {
-                    (Some(x), Some(y)) => {
-                        total += 1;
-                        if rel_holds(*op, x, y) {
-                            satisfied += 1;
-                        }
-                    }
-                    // Could not evaluate either side: not counted, so not
-                    // reported as "not satisfied".
-                    _ => unevaluated.push(render_expr(l)),
-                }
-            }
-            other => {
-                total += 1;
-                if check_atom(other, &check_values, &env, &var_domain) {
-                    satisfied += 1;
-                } else {
-                    unsupported.push(render_atom(other, &class_domain));
-                }
-            }
+        match atom_evidence(atom, &check_values, &env, &var_domain) {
+            Some(true) => { total += 1; satisfied += 1; }
+            Some(false) => { total += 1; unsupported.push(render_atom(atom, &class_domain)); }
+            None => unevaluated.push(render_atom(atom, &class_domain)),
         }
     }
 
@@ -2235,7 +2193,7 @@ fn repair(
                                 let unks = collect_unknowns(rhs, values, env);
                                 let unks: Vec<String> = unks
                                     .into_iter()
-                                    .filter(|u| !bindings.contains_key(u))
+                                    .filter(|u| !bindings.contains_key(u) && class_domain.contains_key(u))
                                     .collect();
                                 if unks.len() == 1 {
                                     if let Some(nv) = invert_eq(rhs, x, &unks[0], values, env) {
@@ -2357,7 +2315,7 @@ fn repair(
                         (None, Some(b)) => {
                             let lu: Vec<String> = collect_unknowns(l, values, env)
                                 .into_iter()
-                                .filter(|u| !bindings.contains_key(u))
+                                .filter(|u| !bindings.contains_key(u) && class_domain.contains_key(u))
                                 .collect();
                             if lu.len() == 1 {
                                 if let Some(nv) = invert_eq(l, b, &lu[0], values, env) {
@@ -2369,7 +2327,7 @@ fn repair(
                         (Some(a), None) => {
                             let ru: Vec<String> = collect_unknowns(r, values, env)
                                 .into_iter()
-                                .filter(|u| !bindings.contains_key(u))
+                                .filter(|u| !bindings.contains_key(u) && class_domain.contains_key(u))
                                 .collect();
                             if ru.len() == 1 {
                                 if let Some(nv) = invert_eq(r, a, &ru[0], values, env) {
@@ -2656,6 +2614,55 @@ fn derive_relation(
     false
 }
 
+// The repair pass is optimistic while values are absent. Final evidence
+// must never count that optimism as a satisfied hard constraint.
+fn atom_evidence(atom: &Atom, values: &BTreeMap<String, i64>, env: &Env,
+                 domains: &HashMap<String, Domain>) -> Option<bool> {
+    match atom {
+        Atom::Rel(var, op, rhs) => {
+            let lhs = Expr::Path(crate::ast::Path::simple(var));
+            if let (Some(a), Some(b)) = (array_base(&lhs, values), array_base(rhs, values)) {
+                if matches!(op, Op::Eq | Op::Ne) {
+                    return arrays_equal(&a, &b, values).map(|equal|
+                        if matches!(op, Op::Eq) { equal } else { !equal });
+                }
+                return None;
+            }
+            values.get(var)?;
+            eval(rhs, values, env)?;
+        }
+        Atom::InArray(var, coll) => {
+            return array_contains(&Expr::Path(crate::ast::Path::simple(coll)),
+                                  *values.get(var)?, values);
+        }
+        Atom::InRange(var, ..) => { values.get(var)?; }
+        Atom::InSet(var, items) => {
+            values.get(var)?;
+            if items.iter().any(|item| set_item_intervals(item, values, env).is_empty()) {
+                return None;
+            }
+        }
+        Atom::General(l, _, r) => { eval(l, values, env)?; eval(r, values, env)?; }
+        Atom::Unique(names) => {
+            if !names.iter().all(|n| values.contains_key(n)) { return None; }
+        }
+        Atom::Implies(ante, cons) => {
+            if eval(ante, values, env)? == 0 { return Some(true); }
+            let mut unknown = false;
+            for c in cons {
+                match atom_evidence(c, values, env, domains) {
+                    Some(false) => return Some(false),
+                    None => unknown = true,
+                    Some(true) => {}
+                }
+            }
+            return if unknown { None } else { Some(true) };
+        }
+        Atom::Unsupported(_) => return None,
+    }
+    Some(check_atom(atom, values, env, domains))
+}
+
 fn check_atom(
     atom: &Atom,
     values: &BTreeMap<String, i64>,
@@ -2912,7 +2919,8 @@ fn render_atom(a: &Atom, domains: &HashMap<String, Domain>) -> String {
         Atom::InSet(v, items) => format!("{} in {{{}}}", v, items.len()),
         Atom::InArray(v, c) => format!("{} in {}", v, c),
         Atom::Unique(names) => format!("unique {{{}}}", names.join(", ")),
-        Atom::Implies(e, _) => render_expr(e),
+        Atom::Implies(e, body) => format!("{} -> {}", render_expr(e),
+            body.iter().map(|atom| render_atom(atom, domains)).collect::<Vec<_>>().join(" && ")),
         Atom::Unsupported(e) => render_expr(e),
     }
 }
@@ -3232,7 +3240,18 @@ fn collect_variables(model: &Model, action: &Action) -> BTreeMap<String, Domain>
     if let Some(owner) = &action.owner {
         if let Some(comp) = model.components.get(owner) {
             for f in &comp.fields {
-                if matches!(f.kind, crate::ir::FieldKind::Rand) {
+                if action.fields.iter().any(|own| own.name == f.name) {
+                    continue;
+                }
+                // Scalar non-random declarations supply a fixed initialized
+                // value, not a random variable. Do not flatten component
+                // handles or target/runtime collections into this subset.
+                if f.kind == FieldKind::Rand
+                    || (f.kind == FieldKind::Plain && f.array.is_none()
+                        && (matches!(f.category, TypeCategory::Enum(_))
+                            || matches!(f.type_name.as_str(),
+                                "int" | "uint" | "longint" | "ulongint" | "bit" | "bool")))
+                {
                     expand_field(model, f, "", 0, &mut visited, &mut out);
                 }
             }
@@ -4082,6 +4101,40 @@ fn is_sum_expr(e: &Expr) -> bool {
     matches!(e, Expr::Method(_, name, args) if name == "sum" && args.is_empty())
 }
 
+// A union of equalities over the same declared variable is exactly a
+// membership constraint. Keep it in the existing domain machinery; unlike
+// a random retry this also works for sparse values in wide fields.
+fn equality_union(expr: &Expr, vars: &BTreeMap<String, Domain>, env: &Env)
+    -> Option<(String, Vec<Expr>)>
+{
+    if let Expr::Binary(op, left, right) = expr {
+        if op == "||" {
+            let (a, mut terms) = equality_union(left, vars, env)?;
+            let (b, other) = equality_union(right, vars, env)?;
+            if a != b { return None; }
+            terms.extend(other);
+            return Some((a, terms));
+        }
+        if op == "==" {
+            for (variable, constant) in [(left, right), (right, left)] {
+                if let Some(name) = as_var(variable) {
+                    if vars.contains_key(&name) {
+                        // Only a literal/enum/constant whose evaluation does
+                        // not depend on another declared field may be used.
+                        if as_var(constant).is_some_and(|n| vars.contains_key(&n)) { continue; }
+                        if matches!(&**constant, Expr::Int(_) | Expr::Bool(_) | Expr::Path(_)) {
+                            if let Some(value) = eval(constant, &BTreeMap::new(), env) {
+                                return Some((name, vec![Expr::Int(value)]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn split_and(
     expr: &Expr,
     out: &mut Vec<Atom>,
@@ -4092,6 +4145,13 @@ fn split_and(
         Expr::Binary(op, a, b) if op == "&&" => {
             split_and(a, out, vars, env);
             split_and(b, out, vars, env);
+        }
+        Expr::Binary(op, _, _) if op == "||" => {
+            if let Some((name, terms)) = equality_union(expr, vars, env) {
+                out.push(Atom::InSet(name, terms));
+            } else {
+                out.push(Atom::Unsupported(expr.clone()));
+            }
         }
         Expr::Binary(op, a, b) if op == "->" => {
             let mut cons = Vec::new();

@@ -235,6 +235,7 @@ pub fn model_from_json(src: &str) -> PssResult<Model> {
             model.components.insert(
                 name.clone(),
                 Component {
+                    mutable_fields: Vec::new(),
                     covers: Vec::new(),
                     instance_widths: HashMap::new(),
                     symbols: std::collections::HashMap::new(),
