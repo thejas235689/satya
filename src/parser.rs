@@ -1049,7 +1049,10 @@ impl Parser {
                 continue;
             }
             if self.at_ident("exec") {
-                let _ = self.parse_exec()?;
+                let exec = self.parse_exec()?;
+                if matches!(exec.kind.as_str(), "run_start" | "run_end") {
+                    return self.err("unsupported target lifecycle on data/flow/resource type");
+                }
                 continue;
             }
             if self.at_ident("covergroup") {
@@ -1514,7 +1517,12 @@ impl Parser {
             });
         }
 
-        let path = self.parse_scoped_path()?;
+        let path = if self.at_ident("int") && self.peek_at(1).is_ident("unsigned")
+            && self.peek_at(2).ident().is_some() {
+            self.bump();
+            self.bump();
+            Path::simple("uint")
+        } else { self.parse_scoped_path()? };
         let mut template_args = Vec::new();
         let mut const_args: Vec<Expr> = Vec::new();
         let mut open_template = false;
@@ -1974,6 +1982,11 @@ impl Parser {
     fn parse_exec(&mut self) -> PssResult<ExecBlock> {
         self.expect_ident_named("exec")?;
         let kind = self.expect_ident()?;
+        if !matches!(kind.as_str(), "init_down" | "init_up" | "pre_solve" | "post_solve"
+            | "pre_body" | "body" | "post_body" | "run_start" | "run_end"
+            | "header" | "declaration" | "file") {
+            return self.err(&format!("unrecognized exec kind `{kind}`; use init_down/init_up for component initialization"));
+        }
         let (body, stmts, lang) = if self.at_punct("{") {
             let toks = self.capture_braced_tokens()?;
             let text = toks.iter().map(token_text).collect::<Vec<_>>().join(" ");
@@ -2739,6 +2752,22 @@ impl Parser {
             let _ = cond;
             self.skip_braced_or_semicolon();
             return Ok(CompItem::Raw("compile".into()));
+        }
+        // PSS 3.1 9.1.6: currently the solve engine supports only mutable
+        // plain signed int scalars. Recognise the modifier rather than
+        // silently consume it as an unknown type.
+        if self.eat_ident("mutable") {
+            let Some(mut group) = self.try_parse_members()? else {
+                return self.err("expected mutable int declaration");
+            };
+            if group.iter().any(|m| m.kind != MemberKind::Plain || m.is_static
+                || m.ty.path.last() != "int" || m.ty.width.is_some() || m.array.is_some()
+                || m.inline_constraint.is_some() || !m.args.is_empty()) {
+                return self.err("unsupported mutable component declaration: only plain int scalars are modeled");
+            }
+            let last = group.pop().expect("a member list is nonempty");
+            items.extend(group.into_iter().map(CompItem::Mutable));
+            return Ok(CompItem::Mutable(last));
         }
         // A data member or a sub-component instance.
         if let Some(mut group) = self.try_parse_members()? {
@@ -4905,7 +4934,7 @@ fn expand_component(c: &mut ComponentDecl, table: &StructTable) {
     // The component's own attributes are visible to its `exec` blocks.
     let mut scope = VarScope::new();
     for it in &c.items {
-        if let CompItem::Member(m) = it {
+        if let CompItem::Member(m) | CompItem::Mutable(m) = it {
             scope.insert(m.name.clone(), m.ty.path.leaf());
         }
     }

@@ -255,6 +255,7 @@ pub struct Bind {
 
 #[derive(Debug, Clone)]
 pub struct Component {
+    pub mutable_fields: Vec<String>,
     pub covers: Vec<String>,
     /// Instance -> action -> field -> width in bits.
     pub instance_widths: HashMap<String, HashMap<String, HashMap<String, i64>>>,
@@ -380,7 +381,7 @@ fn scope_local_enums(file: &SourceFile) -> std::borrow::Cow<'_, SourceFile> {
                             CompItem::Enum(e) if local(&e.name) => {
                                 e.name = format!("{}::{}", c.name, e.name);
                             }
-                            CompItem::Member(m) => update(m),
+                            CompItem::Member(m) | CompItem::Mutable(m) => update(m),
                             CompItem::Struct(s) => s.members.iter_mut().for_each(update),
                             CompItem::Action(a) => a.members.iter_mut().for_each(update),
                             _ => {}
@@ -850,6 +851,7 @@ struct RawType {
 
 #[derive(Default)]
 struct RawComponent {
+    mutable_fields: Vec<String>,
     covers: Vec<String>,
     parameters: Vec<String>,
     defaults: HashMap<String, Expr>,
@@ -1037,6 +1039,11 @@ impl Lowerer {
         for it in &c.items {
             match it {
                 CompItem::Member(m) => self.raw_components.get_mut(&c.name).unwrap().members.push(m.clone()),
+                CompItem::Mutable(m) => {
+                    let raw = self.raw_components.get_mut(&c.name).unwrap();
+                    raw.mutable_fields.push(m.name.clone());
+                    raw.members.push(m.clone());
+                }
                 CompItem::Action(a) => self.raw_components.get_mut(&c.name).unwrap().actions.push(a.clone()),
                 CompItem::Pool(p) => self.raw_components.get_mut(&c.name).unwrap().pools.push(p.clone()),
                 CompItem::Cover(n) => self.raw_components.get_mut(&c.name).unwrap().covers.push(n.clone()),
@@ -1700,6 +1707,7 @@ impl Lowerer {
             out.insert(
                 name.clone(),
                 Component {
+                    mutable_fields: rc.mutable_fields.clone(),
                     name: rc.name.clone(),
                     covers: rc.covers.clone(),
                     instance_widths,

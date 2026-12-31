@@ -28,6 +28,9 @@ jobs:
       - name: Run threaded C campaigns and verify coverage replay
         run: python3 tests/campaign/run.py
 
+      - name: Issue 1 and 2 CLI evidence (including generated C lifecycle)
+        run: python3 tests/issues_1_2_cli.py target/release/satya
+
       - name: Run and require all 162 feature proof checks
         shell: bash
         run: |

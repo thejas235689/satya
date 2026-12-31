@@ -47,6 +47,7 @@ COMMANDS:
 OPTIONS:
     --action <name>          Root action to execute (default: `test`, else first)
     --seed <n>               Solver seed (default: 1)
+    --strict                 Reject warnings, unknown or unsatisfied steps (solve/gen)
     --backend <name>         Backend for `gen` (see `satya backends`)
     -o, --out <file>         Write output to a file instead of stdout
     --top-sequence <name>    Class name for the UVM top sequence
@@ -157,6 +158,12 @@ fn run(args: &[String]) -> PssResult<()> {
             let model = load_models(&files)?;
             println!("OK: {} parsed and lowered successfully", files.join(", "));
             print_summary(&model);
+            for (owner, blocks) in model.components.iter().map(|(n, c)| (n, &c.execs))
+                .chain(model.actions.iter().map(|(n, a)| (n, &a.execs))) {
+                for block in blocks.iter().filter(|b| matches!(b.kind.as_str(), "run_start" | "run_end")) {
+                    println!("WARNING: {} exec {} is target lifecycle; planning does not execute it (gen --backend c supports bounded single-root lifecycle blocks)", owner, block.kind);
+                }
+            }
             Ok(())
         }
         "run" => {
@@ -202,14 +209,19 @@ fn run(args: &[String]) -> PssResult<()> {
             };
             let be = backend::get("trace").unwrap();
             let mut out = String::new();
+            let mut invalid = None;
             for s in &seeds {
                 let scenario = engine::run_scenario(&model, &action, *s);
                 if seeds.len() > 1 {
                     out.push_str(&format!("--- seed {} ---\n", s));
                 }
                 out.push_str(&be.emit(&model, &scenario, &BackendOptions::default())?);
+                if rest.iter().any(|arg| arg == "--strict") {
+                    if let Err(error) = strict_scenario(&scenario, false) { invalid = Some(error); }
+                }
             }
             write_out(flag(rest, "-o").or_else(|| flag(rest, "--out")), &out)?;
+            if let Some(error) = invalid { return Err(error); }
             Ok(())
         }
         "emit" => {
@@ -241,6 +253,7 @@ fn run(args: &[String]) -> PssResult<()> {
             let mut c_src = String::new();
             for seed in 1..=n.max(1) {
                 let sc = engine::run_scenario(&model, &action, seed);
+                reject_unrealized_lifecycle(&sc, true)?;
                 scenario.push_str(&json_be.emit(&model, &sc, &opts)?);
                 scenario.push_str(",\n");
                 if seed > 1 {
@@ -380,6 +393,12 @@ fn run(args: &[String]) -> PssResult<()> {
             let mut text = String::new();
             for s in &seeds {
                 let scenario = engine::run_scenario(&model, &action, *s);
+                if rest.iter().any(|arg| arg == "--strict") {
+                    strict_scenario(&scenario, backend_name == "c")?;
+                }
+                if !matches!(backend_name, "trace" | "json") {
+                    reject_unrealized_lifecycle(&scenario, backend_name == "c")?;
+                }
                 if seeds.len() > 1 {
                     text.push_str(&format!("/* --- seed {} --- */\n", s));
                 }
@@ -393,6 +412,36 @@ fn run(args: &[String]) -> PssResult<()> {
             other
         ))),
     }
+}
+
+fn reject_unrealized_lifecycle(scenario: &engine::Scenario, c_backend: bool) -> PssResult<()> {
+    if let Some(warning) = scenario.warnings.iter().find(|w|
+        (!c_backend && w.starts_with("unsupported target lifecycle"))
+            || w.starts_with("unsupported state claim") || w.starts_with("illegal component mutation")
+            || w.starts_with("unsupported mutable component"))
+    {
+        return Err(satya::PssError::plain(warning.clone()));
+    }
+    Ok(())
+}
+
+fn strict_scenario(scenario: &engine::Scenario, c_backend: bool) -> PssResult<()> {
+    // The C backend performs its own lifecycle validation before emission.
+    // All other warnings remain fatal.
+    if let Some(warning) = scenario.warnings.iter().find(|w|
+        !(c_backend && w.starts_with("unsupported target lifecycle"))) {
+        return Err(satya::PssError::plain(format!("strict scenario failed: {warning}")));
+    }
+    if scenario.steps.is_empty() {
+        return Err(satya::PssError::plain("strict scenario failed: no steps"));
+    }
+    if let Some(step) = scenario.steps.iter().find(|step|
+        step.unresolved || step.total != step.satisfied || !step.unevaluated.is_empty()
+            || !step.unsatisfied.is_empty()) {
+        return Err(satya::PssError::plain(format!(
+            "strict scenario failed: action {} is unresolved or has unsatisfied/unevaluated constraints", step.action)));
+    }
+    Ok(())
 }
 
 fn cmd_demo(rest: &[String]) -> PssResult<()> {

@@ -72,6 +72,12 @@ impl Backend for JsonBackend {
                 "      \"constraints\": {{\"satisfied\": {}, \"total\": {}}},\n",
                 step.satisfied, step.total
             ));
+            for (label, entries) in [("unsatisfied_constraints", &step.unsatisfied),
+                ("unevaluated_constraints", &step.unevaluated)] {
+                let values = entries.iter().map(|e| format!("\"{}\"", json_escape(e)))
+                    .collect::<Vec<_>>().join(", ");
+                s.push_str(&format!("      \"{label}\": [{values}],\n"));
+            }
             s.push_str("      \"flow\": [");
             for (j, fr) in step.flow.iter().enumerate() {
                 let comma = if j + 1 < step.flow.len() { "," } else { "" };
@@ -137,6 +143,26 @@ impl Backend for JsonBackend {
         }
         s.push_str("  ],\n");
 
+        // Counts are model-planning samples, not independently observed DUT
+        // coverage. Report observed values/cross tuples as well as bin counts.
+        s.push_str("  \"coverage\": [");
+        for (i, point) in scenario.coverage.iter().enumerate() {
+            if i > 0 { s.push_str(", "); }
+            let values = point.values.iter().map(|(value, hits)|
+                format!("{{\"value\": \"{}\", \"hits\": {}}}", json_escape(value), hits))
+                .collect::<Vec<_>>().join(", ");
+            let bins = point.bins.map_or_else(|| "null".to_string(), |(hit, total)|
+                format!("{{\"hit\": {hit}, \"total\": {total}}}"));
+            s.push_str(&format!("{{\"name\": \"{}\", \"values\": [{}], \"bins\": {}, \"evidence\": \"model_sample\"}}",
+                json_escape(&point.name), values, bins));
+        }
+        s.push_str("],\n  \"monitor_hits\": [");
+        for (i, (name, hits)) in scenario.monitor_hits.iter().enumerate() {
+            if i > 0 { s.push_str(", "); }
+            s.push_str(&format!("{{\"name\": \"{}\", \"hits\": {}, \"evidence\": \"model_sample\"}}",
+                json_escape(name), hits));
+        }
+        s.push_str("],\n");
         s.push_str("  \"warnings\": [");
         if scenario.warnings.is_empty() {
             s.push(']');
