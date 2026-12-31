@@ -10,6 +10,15 @@ compliance and production DUT coverage remain unverified.
 [Run the UVM testbench](#run-the-uvm-testbench) ·
 [Run regressions](#run-regressions) · [Troubleshooting](#troubleshooting)
 
+## Key features
+
+| Feature | Try it with the DMA example |
+| --- | --- |
+| [Seeded constraint solving](#run-a-model) | Run `satya solve examples/campaign/dma.psf --action test --seed 7` and check that the two parallel transfers use different channels. |
+| [Multi-target generation](#generate-files) | Generate C and UVM sequences from the same model and seed. Use the JSON or text trace to inspect the planned steps. |
+| [Threaded C campaigns](#run-a-threaded-c-campaign) | Vary burst length, transfer direction and launch timing across 24 cases with a host driver that checks copied data. |
+| [Coverage and replay](#replay-one-case-and-fill-missing-cases) | Compare the campaign manifest with recorded events, identify pending cases and rerun a case by ID. |
+
 ## Build and run on Linux
 
 Use Bash, Git and a current stable [Rust toolchain](https://rustup.rs/).
