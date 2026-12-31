@@ -248,6 +248,8 @@ struct Engine<'a> {
     pool_binds: HashMap<String, String>,
     /// Do not recurse into the search while replaying a dry state plan.
     state_replaying: bool,
+    /// Simple join_all groups whose pre-existing state may be read concurrently.
+    state_read_groups: HashSet<u32>,
     resources: HashMap<String, ResourceState>,
     /// Bump cursors over the model's address regions.
     addr_cursors: Vec<(i64, i64)>,
@@ -544,6 +546,7 @@ fn run_scenario_impl(model: &Model, root_action: &str, seed: u64, native: bool,
         pools: Vec::new(),
         pool_binds: HashMap::new(),
         state_replaying: false,
+        state_read_groups: HashSet::new(),
         resources: HashMap::new(),
         addr_cursors: model
             .addr_regions
@@ -1147,6 +1150,10 @@ impl<'a> Engine<'a> {
         if policy == "first" && !count.is_some_and(|n| n >= 1 && n as u128 <= branches.len() as u128) {
             self.warnings.push("join_first count is unknown or out of range".into());
         }
+        let simple_state_reads = mode == StepMode::Parallel && matches!(join, JoinSpec::All)
+            && branches.iter().all(|Activity::Sequence(stmts)| stmts.len() == 1
+                && matches!(peel_label(&stmts[0]).0, ActivityStmt::Do(_) | ActivityStmt::DoConstrained { .. }));
+        if simple_state_reads { self.state_read_groups.insert(g); }
         let mut overlap_starts = Vec::new();
         let order = if mode == StepMode::Parallel && matches!(join, JoinSpec::All) {
             self.stream_order(branches)
@@ -1168,6 +1175,7 @@ impl<'a> Engine<'a> {
                 }
             }
         }
+        self.state_read_groups.remove(&g);
         let continuation_start = self.steps.len();
         if let Some(cont) = continuation {
             // A wait relationship does not make the following statement

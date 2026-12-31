@@ -199,6 +199,30 @@ fn mixed_flow_and_concurrency_fail_without_claiming_a_state_transition() {
     "#).unwrap();
     let s=run_scenario(&m,"test",1);
     assert!(s.warnings.iter().any(|w| w.contains("mixed state/non-state")), "{:?}",s.warnings);
-    assert!(s.warnings.iter().any(|w| w.contains("parallel/scheduled state ownership")), "{:?}",s.warnings);
+    assert!(s.warnings.iter().any(|w| w.contains("concurrent state reads require")), "{:?}",s.warnings);
     assert!(s.steps.iter().all(|st|st.unresolved));
+}
+
+#[test]
+fn parallel_readers_share_committed_version_but_cannot_insert_writes() {
+    let m=compile_pss(r#"
+        state power_s { rand bit[4] mode; constraint initial -> mode == 0; }
+        component pss_top {
+            pool power_s rail; bind rail *;
+            action wake { output power_s next; constraint next.mode == 5; }
+            action sleep_a { output power_s next; constraint next.mode == 1; }
+            action rd { input power_s cur; constraint cur.mode == 5; }
+            action bad { input power_s cur; constraint cur.mode == 1; }
+            action test { activity { do wake; parallel { do rd; do rd; } parallel { do sleep_a; do bad; } do rd; } }
+        }
+    "#).unwrap();
+    let s=run_scenario(&m,"test",1);
+    assert_eq!(s.steps.len(),6);
+    assert_eq!(field(&s.steps[1],"cur.mode"),5);
+    assert_eq!(field(&s.steps[2],"cur.mode"),5);
+    assert_eq!(s.steps[1].group,s.steps[2].group);
+    assert_ne!(s.steps[1].group,0);
+    assert!(!s.steps[1].unresolved && !s.steps[2].unresolved);
+    assert!(s.steps[3].unresolved && s.steps[4].unresolved);
+    assert_eq!(field(&s.steps[5],"cur.mode"),5);
 }

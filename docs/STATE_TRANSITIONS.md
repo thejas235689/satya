@@ -50,9 +50,11 @@ directly to a pool as a state value. Use `initial` constraints instead.
 
 Limits: only direct scalar numeric/enum state payloads, top-component pool
 ownership, an unambiguous explicit bind, one state pool per action, and
-sequential leaf actions (no pre_solve side effects). Multiple top-level
+sequential leaf actions (no pre_solve side effects) and simple parallel
+join_all leaf readers of a pre-existing state. Writes and transition inference
+inside concurrent groups are rejected. Multiple top-level
 pools of the same type may be explicitly bound to distinct action ports.
-Mixed state/non-state flows and resource claims, concurrent state reads/writes, hierarchical/repeated component ownership,
+Mixed state/non-state flows and resource claims, general concurrent state ownership, hierarchical/repeated component ownership,
 nested payloads, and native target execution are not covered by this subset.
 The generated trace is planning evidence, not execution on a DUT and not
 full PSS 3.1 conformance.

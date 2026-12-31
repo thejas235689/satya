@@ -188,7 +188,14 @@ impl Engine<'_> {
         mode: StepMode, group: u32, extra: &[Expr], bindings: &Values) -> Result<Option<Values>, String> {
         let Some(ports) = self.state_ports(action, component)? else { return Ok(None) };
         if self.native.is_some() { return Err("native state-object execution not yet supported".into()); }
-        if mode != StepMode::Sequential || group != 0 { return Err("parallel/scheduled state ownership not yet supported; use a sequential scenario".into()); }
+        let concurrent_read = mode == StepMode::Parallel && ports.output.is_none()
+            && self.state_read_groups.contains(&group);
+        if (mode != StepMode::Sequential || group != 0) && !concurrent_read {
+            return Err("parallel/scheduled state ownership not yet supported except simple read-only join_all groups".into());
+        }
+        if concurrent_read && self.pools[ports.pool].instances.is_empty() {
+            return Err("concurrent state reads require a committed or initialized state before the group".into());
+        }
         if action.fields.iter().any(|f| (f.kind.is_flow() && !self.lookup_type(&f.type_name).is_some_and(|t| t.keyword == "state"))
             || matches!(f.kind, FieldKind::Lock | FieldKind::Share)) {
             return Err("mixed state/non-state flow objects and resource claims are not yet modelled transactionally".into());
@@ -216,6 +223,9 @@ impl Engine<'_> {
         let initial = self.pools[ports.pool].instances[0].values.clone();
         if let Some(v) = self.state_solve(action, extra, &self.state_values(&ports, Some(&initial), bindings), seed) {
             return Ok(Some(v));
+        }
+        if concurrent_read {
+            return Err("concurrent state reader demand does not match the pre-existing state; no transition inserted inside parallel group".into());
         }
         if self.state_replaying { return Err("inferred state assignment failed replay".into()); }
         let (plan, value) = self.infer_state_path(action, component, &ports, &initial, extra, bindings, seed)
