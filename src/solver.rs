@@ -618,6 +618,11 @@ pub fn eval(expr: &Expr, values: &BTreeMap<String, i64>, env: &Env) -> Option<i6
                 }
                 return env.lookup(n);
             }
+            // State history is an exact pool snapshot, never a fallback to
+            // an unrelated field with the same leaf name.
+            if p.segments.iter().any(|s| s == "prev" || s == "next") {
+                return None;
+            }
             // Relative reference: match by trailing segment if unambiguous.
             let last = p.segments.last().unwrap();
             let matches: Vec<i64> = values
@@ -3163,6 +3168,21 @@ fn address_claim_parameters(model: &Model, action: &Action) -> Vec<(String, bool
     params
 }
 
+/// Walk expression paths without string-rendering or silently dropping nested operands.
+pub(crate) fn any_path(expr: &Expr, predicate: &impl Fn(&crate::ast::Path) -> bool) -> bool {
+    let has = |e| any_path(e, predicate);
+    match expr {
+        Expr::Path(path) => predicate(path),
+        Expr::Unary(_, value) | Expr::Cast(_, value) => has(value),
+        Expr::Binary(_, a, b) | Expr::Range(a, b) | Expr::Index(a, b) => has(a) || has(b),
+        Expr::Ternary(a, b, c) | Expr::InRange(a, b, c) | Expr::Slice(a, b, c) => has(a) || has(b) || has(c),
+        Expr::Call(_, args) | Expr::List(args) => args.iter().any(has),
+        Expr::Method(recv, _, args) | Expr::InSet(recv, args) => has(recv) || args.iter().any(has),
+        Expr::Foreach { iter, body, .. } => has(iter) || has(body),
+        _ => false,
+    }
+}
+
 fn references_path(expr: &Expr, name: &str) -> bool {
     let has = |e| references_path(e, name);
     match expr {
@@ -3811,6 +3831,25 @@ fn collect_constraints(
     (regular, soft, unevaluated)
 }
 
+/// Verify the hard expressions of a bounded numeric state-planner candidate,
+/// including the expanded type constraints and its exact history bindings.
+/// This deliberately rejects unsupported/unknown expressions rather than
+/// letting the ordinary bounded atom checker accept an unevaluated relation.
+pub(crate) fn state_constraints_hold(model: &Model, action: &Action, seed: u64,
+    extra: &[Expr], bindings: &BTreeMap<String, i64>, values: &BTreeMap<String, i64>) -> bool {
+    let mut vars = collect_variables(model, action);
+    for (k,v) in bindings {
+        if let Some(d) = vars.get_mut(k) { d.lo = *v; d.hi = *v; d.soft_hi = None; }
+    }
+    let (hard, _, unknown) = collect_constraints(model, action, &vars, extra, false);
+    if !unknown.is_empty() { return false; }
+    let mut env = Env::for_action(model, action);
+    env.seed = seed;
+    let mut checked = values.clone();
+    checked.extend(bindings.clone());
+    hard.iter().all(|e| eval(e, &checked, &env).is_some_and(|v| v != 0))
+}
+
 /// The attribute a default constraint targets: the left-hand side of an
 /// equality (`constraint default s2.attr1 == 2`), or a bare hierarchical id
 /// (`constraint default disable s3.attr1`).
@@ -3850,8 +3889,17 @@ fn collect_type_constraints(
         }
         if let Some(t) = model.types.get(tname) {
             visited.push(tname.clone());
-            let locals: HashSet<String> = t.fields.iter().map(|f| f.name.clone()).collect();
+            let mut locals: HashSet<String> = t.fields.iter().map(|f| f.name.clone()).collect();
+            let is_state = t.keyword == "state";
+            if is_state { locals.insert("prev".into()); }
+            let initial = vars.get(&format!("{path}.initial")).is_some_and(|d| d.lo == 1 && d.hi == 1);
             for c in &t.constraints {
+                // PSS 9.3.3/13.3: prev is unresolved on the initial state,
+                // and a state sequencing constraint involving it is vacuous.
+                // Do not manufacture a value for prev to satisfy the initial object.
+                if is_state && initial && any_path(&c.expr, &|p| p.segments.first().is_some_and(|s| s == "prev")) {
+                    continue;
+                }
                 // A `forall` declared on a type has no instance domain here:
                 // report it rather than pass the free body off as satisfied.
                 if c.is_forall {
@@ -3895,7 +3943,7 @@ pub(crate) fn prefix_paths(
                     full.push('.');
                     full.push_str(&s);
                 }
-                if vars.contains_key(&full) {
+                if vars.contains_key(&full) || first == "prev" {
                     return Expr::Path(crate::ast::Path::new(
                         full.split('.').map(|s| s.to_string()).collect(),
                     ));

@@ -9,6 +9,7 @@
 
 mod text;
 mod inference;
+mod state;
 mod lookahead;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -245,6 +246,8 @@ struct Engine<'a> {
     /// Element type -> the pool a static `bind <pool> *;` names, so an
     /// allocation of that type comes from that pool (PSS 14.3, Syntax 52).
     pool_binds: HashMap<String, String>,
+    /// Do not recurse into the search while replaying a dry state plan.
+    state_replaying: bool,
     resources: HashMap<String, ResourceState>,
     /// Bump cursors over the model's address regions.
     addr_cursors: Vec<(i64, i64)>,
@@ -540,6 +543,7 @@ fn run_scenario_impl(model: &Model, root_action: &str, seed: u64, native: bool,
         joins: Vec::new(),
         pools: Vec::new(),
         pool_binds: HashMap::new(),
+        state_replaying: false,
         resources: HashMap::new(),
         addr_cursors: model
             .addr_regions
@@ -4066,6 +4070,15 @@ impl<'a> Engine<'a> {
             Some(specialized)
         });
         let action = specialized.as_ref().unwrap_or(action);
+        let state_plan = match self.prepare_state(action, &component, depth, mode, group, extra, bindings) {
+            Ok(p) => p,
+            Err(why) => {
+                self.warnings.push(format!("{}: state planning unresolved: {}", action.name, why));
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        };
+        let bindings = state_plan.as_ref().unwrap_or(bindings);
         let foreign_calls_before = self.unavailable_foreign_calls;
         let outer_strings = self.strings.clone();
         for field in &action.fields {
@@ -4143,6 +4156,15 @@ impl<'a> Engine<'a> {
             &self.strings,
         );
         self.strings.extend(report.assignment.strings);
+        if state_plan.is_some() && (report.satisfied != report.total || !report.unsupported.is_empty()
+            || !report.unevaluated.is_empty() || !missing_input_prefixes.is_empty()
+            || !solver::state_constraints_hold(self.model, action, self.seed ^ self.steps.len() as u64,
+                extra, &pre, &report.assignment.values)) {
+            self.warnings.push(format!("{}: fixed state constraint replay failed; no transition published", action.name));
+            self.strings = outer_strings;
+            self.record_unresolved_step(&action.name, component, depth, mode, group);
+            return;
+        }
 
         if let Some(rt) = &mut self.native {
             if report.satisfied != report.total || !report.unsupported.is_empty()
@@ -4254,13 +4276,25 @@ impl<'a> Engine<'a> {
         }
 
         solved.extend(input_values);
+        if let Some(fixed) = &state_plan {
+            let changed = action.fields.iter().filter(|f| f.kind == FieldKind::Output
+                && self.lookup_type(&f.type_name).is_some_and(|t| t.keyword == "state"))
+                .any(|f| fixed.iter().filter(|(k,_)| k.starts_with(&format!("{}.",f.name)))
+                    .any(|(k,v)| solved.get(k) != Some(v)));
+            if changed {
+                self.warnings.push(format!("{}: exec changed a solved state output; transition not published", action.name));
+                self.strings = outer_strings;
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        }
         // An unresolved input must not present fabricated data as a bound
         // object's contents. The flow record and warning retain the failure.
         solved.retain(|key, _| !missing_input_prefixes.iter().any(|prefix| key.starts_with(prefix)));
 
         let mut fields: Vec<(String, i64)> = Vec::new();
         for (k, v) in &solved {
-            if k.matches('.').count() <= 1 {
+            if k.matches('.').count() <= 1 || (state_plan.is_some() && k.contains(".prev.")) {
                 fields.push((k.clone(), *v));
             }
         }
