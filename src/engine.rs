@@ -9,7 +9,10 @@
 
 mod text;
 mod inference;
+mod state;
 mod lookahead;
+
+mod mutable;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -245,6 +248,10 @@ struct Engine<'a> {
     /// Element type -> the pool a static `bind <pool> *;` names, so an
     /// allocation of that type comes from that pool (PSS 14.3, Syntax 52).
     pool_binds: HashMap<String, String>,
+    /// Do not recurse into the search while replaying a dry state plan.
+    state_replaying: bool,
+    /// Simple join_all groups whose pre-existing state may be read concurrently.
+    state_read_groups: HashSet<u32>,
     resources: HashMap<String, ResourceState>,
     /// Bump cursors over the model's address regions.
     addr_cursors: Vec<(i64, i64)>,
@@ -540,6 +547,8 @@ fn run_scenario_impl(model: &Model, root_action: &str, seed: u64, native: bool,
         joins: Vec::new(),
         pools: Vec::new(),
         pool_binds: HashMap::new(),
+        state_replaying: false,
+        state_read_groups: HashSet::new(),
         resources: HashMap::new(),
         addr_cursors: model
             .addr_regions
@@ -706,6 +715,15 @@ impl<'a> Engine<'a> {
                 return;
             }
         }
+        if has_activity && !action.execs.is_empty() && action.owner.as_ref()
+            .and_then(|owner| self.model.components.get(owner)).is_some_and(|c| !c.mutable_fields.is_empty()) {
+            self.warnings.push(format!("unsupported mutable component exec on compound action {}", action.name));
+            self.record_unresolved_step(&action.name, component, depth, mode, group);
+            return;
+        }
+        if has_activity && action.execs.iter().any(|e| matches!(e.kind.as_str(), "run_start" | "run_end")) {
+            self.warnings.push(format!("unsupported target lifecycle on compound action {}", action.name));
+        }
         if !has_activity {
             self.record_step(action, component.clone(), depth, mode, group, &[], &BTreeMap::new());
             return;
@@ -758,6 +776,11 @@ impl<'a> Engine<'a> {
                 || !report.unsupported.is_empty() || !report.unevaluated.is_empty()) {
                 self.warnings.push(format!("compound solve failed: {}", action.name));
                 return;
+            }
+            if self.native.is_none() && self.goals.is_none()
+                && (report.satisfied != report.total || !report.unsupported.is_empty()
+                    || !report.unevaluated.is_empty()) {
+                self.warnings.push(format!("compound action {} has unsatisfied or unevaluated constraints", action.name));
             }
             let ctx = report.assignment.values;
             if let Some((joint_action, extra)) = &joint {
@@ -1143,6 +1166,10 @@ impl<'a> Engine<'a> {
         if policy == "first" && !count.is_some_and(|n| n >= 1 && n as u128 <= branches.len() as u128) {
             self.warnings.push("join_first count is unknown or out of range".into());
         }
+        let simple_state_reads = mode == StepMode::Parallel && matches!(join, JoinSpec::All)
+            && branches.iter().all(|Activity::Sequence(stmts)| stmts.len() == 1
+                && matches!(peel_label(&stmts[0]).0, ActivityStmt::Do(_) | ActivityStmt::DoConstrained { .. }));
+        if simple_state_reads { self.state_read_groups.insert(g); }
         let mut overlap_starts = Vec::new();
         let order = if mode == StepMode::Parallel && matches!(join, JoinSpec::All) {
             self.stream_order(branches)
@@ -1164,6 +1191,7 @@ impl<'a> Engine<'a> {
                 }
             }
         }
+        self.state_read_groups.remove(&g);
         let continuation_start = self.steps.len();
         if let Some(cont) = continuation {
             // A wait relationship does not make the following statement
@@ -1870,16 +1898,24 @@ impl<'a> Engine<'a> {
             return;
         }
         visited.push(comp_name.to_string());
-        let (subs, downs, ups) = match self.model.components.get(comp_name) {
+        let (subs, downs, ups, target_lifecycle) = match self.model.components.get(comp_name) {
             Some(c) => (
                 c.subcomponents.clone(),
                 c.execs.iter().filter(|e| e.kind == "init_down").cloned().collect::<Vec<_>>(),
                 c.execs.iter().filter(|e| e.kind == "init_up").cloned().collect::<Vec<_>>(),
+                c.execs.iter().any(|e| matches!(e.kind.as_str(), "run_start" | "run_end")),
             ),
             None => return,
         };
+        if target_lifecycle {
+            self.warnings.push(format!("unsupported target lifecycle on component {comp_name}: run_start/run_end"));
+        }
         if let Some(rt) = &mut self.native {
             if rt.failure.is_some() { return; }
+            if target_lifecycle {
+                rt.failure = Some(format!("runtime unsupported: component run_start/run_end on {comp_name}"));
+                return;
+            }
             if !downs.is_empty() || !ups.is_empty() {
                 rt.failure = Some(format!("runtime unsupported: initialization execs on component {comp_name}"));
                 return;
@@ -4043,6 +4079,26 @@ impl<'a> Engine<'a> {
         extra: &[Expr],
         bindings: &BTreeMap<String, i64>,
     ) {
+        if let Some(field) = action.fields.iter().find(|f|
+            matches!(f.kind, FieldKind::Share | FieldKind::Lock)
+                && matches!(&f.category, crate::ir::TypeCategory::Struct(name)
+                    if self.model.types.get(name).is_some_and(|ty| ty.keyword == "state")))
+        {
+            self.warnings.push(format!("unsupported state claim `{}` in {}: state pool transition and action insertion not modeled", field.name, action.name));
+            self.record_unresolved_step(&action.name, component, depth, mode, group);
+            return;
+        }
+        if let Some(owner) = action.owner.as_ref().and_then(|o| self.model.components.get(o)) {
+            if mutable::target_component_write(owner, action) {
+                self.warnings.push(format!("illegal component mutation in {}: target exec must not update component data (PSS 9.1.6)", action.name));
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        }
+        let target_lifecycle = action.execs.iter().any(|e| matches!(e.kind.as_str(), "run_start" | "run_end"));
+        if self.native.is_none() && target_lifecycle {
+            self.warnings.push(format!("unsupported target lifecycle on action {}: run_start/run_end not realized by planning backends", action.name));
+        }
         if let Some(rt) = &mut self.native {
             if rt.failure.is_some() { return; }
             if mode != StepMode::Sequential {
@@ -4066,6 +4122,34 @@ impl<'a> Engine<'a> {
             Some(specialized)
         });
         let action = specialized.as_ref().unwrap_or(action);
+        let mutable_plan = match mutable::Plan::for_step(self.model, action, &component, mode, group) {
+            Ok(plan) => plan,
+            Err(reason) => {
+                self.warnings.push(reason);
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        };
+        // Each bounded planner has a distinct transactional assumption.
+        // State inference performs speculative numeric solves and checked
+        // replays; those cannot safely infer writes to solve-time mutable
+        // component state. Reject mixed state/ownership before either
+        // planner can publish a transition.
+        if mutable_plan.is_some() && action.fields.iter().any(|f|
+            self.lookup_type(&f.type_name).is_some_and(|ty| ty.keyword == "state")) {
+            self.warnings.push(format!("unsupported mixed mutable component and state-object planning in {}", action.name));
+            self.record_unresolved_step(&action.name, component, depth, mode, group);
+            return;
+        }
+        let state_plan = match self.prepare_state(action, &component, depth, mode, group, extra, bindings) {
+            Ok(p) => p,
+            Err(why) => {
+                self.warnings.push(format!("{}: state planning unresolved: {}", action.name, why));
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        };
+        let bindings = state_plan.as_ref().unwrap_or(bindings);
         let foreign_calls_before = self.unavailable_foreign_calls;
         let outer_strings = self.strings.clone();
         for field in &action.fields {
@@ -4084,6 +4168,13 @@ impl<'a> Engine<'a> {
         // `exec pre_solve` runs before the solver and its assignments to
         // non-random fields feed the solve (PSS 16.4.12).
         let mut pre: BTreeMap<String, i64> = self.globals.clone();
+        if let Some(plan) = &mutable_plan {
+            if let Err(reason) = plan.bind(self.model, action, &self.globals, &mut pre) {
+                self.warnings.push(reason);
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        }
         for (k, v) in bindings {
             pre.insert(k.clone(), *v);
         }
@@ -4143,6 +4234,15 @@ impl<'a> Engine<'a> {
             &self.strings,
         );
         self.strings.extend(report.assignment.strings);
+        if state_plan.is_some() && (report.satisfied != report.total || !report.unsupported.is_empty()
+            || !report.unevaluated.is_empty() || !missing_input_prefixes.is_empty()
+            || !solver::state_constraints_hold(self.model, action, self.seed ^ self.steps.len() as u64,
+                extra, &pre, &report.assignment.values)) {
+            self.warnings.push(format!("{}: fixed state constraint replay failed; no transition published", action.name));
+            self.strings = outer_strings;
+            self.record_unresolved_step(&action.name, component, depth, mode, group);
+            return;
+        }
 
         if let Some(rt) = &mut self.native {
             if report.satisfied != report.total || !report.unsupported.is_empty()
@@ -4223,8 +4323,25 @@ impl<'a> Engine<'a> {
             }
         }
 
-        for e in action.execs.iter().filter(|e| e.kind == "post_solve") {
-            self.exec_stmts(&e.stmts, &mut solved);
+        if let Some(plan) = &mutable_plan {
+            if report.satisfied != report.total || !report.unsupported.is_empty()
+                || !report.unevaluated.is_empty() || !missing_input_prefixes.is_empty() {
+                self.warnings.push(format!("mutable component solve failed: {}", action.name));
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+            match plan.advance(&solved) {
+                Ok(updates) => self.globals.extend(updates),
+                Err(reason) => {
+                    self.warnings.push(reason);
+                    self.record_unresolved_step(&action.name, component, depth, mode, group);
+                    return;
+                }
+            }
+        } else {
+            for e in action.execs.iter().filter(|e| e.kind == "post_solve") {
+                self.exec_stmts(&e.stmts, &mut solved);
+            }
         }
         // `exec pre_body` is a solve-platform block evaluated after post_solve
         // and before the body is realized (PSS 22.1). The body itself is target
@@ -4254,13 +4371,25 @@ impl<'a> Engine<'a> {
         }
 
         solved.extend(input_values);
+        if let Some(fixed) = &state_plan {
+            let changed = action.fields.iter().filter(|f| f.kind == FieldKind::Output
+                && self.lookup_type(&f.type_name).is_some_and(|t| t.keyword == "state"))
+                .any(|f| fixed.iter().filter(|(k,_)| k.starts_with(&format!("{}.",f.name)))
+                    .any(|(k,v)| solved.get(k) != Some(v)));
+            if changed {
+                self.warnings.push(format!("{}: exec changed a solved state output; transition not published", action.name));
+                self.strings = outer_strings;
+                self.record_unresolved_step(&action.name, component, depth, mode, group);
+                return;
+            }
+        }
         // An unresolved input must not present fabricated data as a bound
         // object's contents. The flow record and warning retain the failure.
         solved.retain(|key, _| !missing_input_prefixes.iter().any(|prefix| key.starts_with(prefix)));
 
         let mut fields: Vec<(String, i64)> = Vec::new();
         for (k, v) in &solved {
-            if k.matches('.').count() <= 1 {
+            if k.matches('.').count() <= 1 || (state_plan.is_some() && k.contains(".prev.")) {
                 fields.push((k.clone(), *v));
             }
         }
