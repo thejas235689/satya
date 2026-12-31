@@ -1,0 +1,13 @@
+component c {
+  action a {
+    string msg = "he said \"hi\" and\\path";
+    string escaped = "bell\a back\b form\f line\n cr\r tab\t vertical\v octal\101 nul\000Z latin\377? \'";
+    string empty = "";
+    string dynamic;
+    rand int digit;
+    constraint digit in [1..9];
+    exec pre_solve { dynamic = "ready"; }
+    exec body C = """ puts({{msg}}); if ({{digit}} > 0) puts({{dynamic}}); """;
+  }
+  action strings_top { activity { repeat (2) { do a; } } };
+};

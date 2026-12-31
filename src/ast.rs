@@ -76,6 +76,8 @@ pub enum MemberKind {
     Input,
     /// An `output` flow object.
     Output,
+    /// A legacy inout attribute, retained as a named target member.
+    InOut,
     /// A `lock` resource claim.
     Lock,
     /// A `share` resource claim.

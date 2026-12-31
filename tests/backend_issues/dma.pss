@@ -1,0 +1,34 @@
+package common_pkg {
+  struct common_s { rand bit[8] number; };
+};
+package dma_pkg {
+  resource dma_channel_r { rand int chan_id; };
+  struct dma_config_s { rand int speed; common_pkg::common_s nested; };
+  buffer mem_buf_b { rand int len; };
+  stream packet_stream_s { rand int data; };
+};
+component pss_top {
+  action base_dma_a {
+    lock dma_pkg::dma_channel_r chan;
+    share dma_pkg::dma_config_s cfg;
+    rand int is_secure;
+    constraint is_secure in [0..10];
+  };
+  action mid_dma_a : base_dma_a { rand int burst; constraint burst in [0..20]; };
+  action mem_write_a : mid_dma_a {
+    inout dma_pkg::dma_config_s rw_cfg;
+    input dma_pkg::mem_buf_b read_buf;
+    output dma_pkg::packet_stream_s out_stream;
+    exec body SV = """ is_secure = 7; rw_cfg.speed = 13; rw_cfg.nested.number = 9; read_buf.len = 4; out_stream.data = 23; """;
+  };
+  action control {
+    int v;
+    exec body {
+      v = 0;
+      repeat (3) { v = v + 2; }
+      repeat { v = v + 1; } while (v < 8);
+      match (v) { 8: { v = v + 5; } default: { v = -1; } }
+    }
+  };
+  action transfer_test_a { activity { do mem_write_a; do control; }; };
+};
