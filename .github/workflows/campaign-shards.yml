@@ -1,0 +1,30 @@
+name: Campaign shards
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+jobs:
+  sharded-host-campaign:
+    name: Independent POSIX campaign shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Satya
+        run: cargo build --locked --release
+      - name: Run serial and sharded campaigns
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 tests/campaign/shards.py 2>&1 | tee satya-shards.log
+      - name: Upload test transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: satya-shards
+          path: satya-shards.log
+          if-no-files-found: warn
