@@ -9,6 +9,9 @@ module dma_lane (
     output logic [31:0] beat_data, inspect_a, inspect_b
 );
     parameter int LANE = 0;
+    // Opt in to distinct nonzero reverse-path data for discrimination.
+    // Keep the original default for independent existing consumers.
+    parameter bit NONZERO_B = 0;
     logic [31:0] a [0:15], b [0:15];
     logic [4:0] cursor, remaining;
     logic dst;
@@ -27,7 +30,7 @@ module dma_lane (
             beat_addr <= 0;
             for (int i=0; i<16; i++) begin
                 a[i] <= (case_tag+1)*1024 + LANE*16 + i;
-                b[i] <= 0;
+                b[i] <= NONZERO_B ? (32'hA5000000 | ((case_tag+1)*1024 + LANE*16 + i)) : 0;
             end
         end else if (start && !busy) begin
             busy <= 1;
@@ -65,11 +68,20 @@ module dma_rtl_tb;
     string vectors;
     integer f, n, case_id, d0, n0, o0, s0, d1, n1, o1, s1, selected=-1;
     for(genvar i=0;i<2;i++) begin : lanes
-        dma_lane #(.LANE(i)) dut(clk,reset,start[i],direction[i],count[i],offset[i],
+        dma_lane #(.LANE(i), .NONZERO_B(1)) dut(clk,reset,start[i],direction[i],count[i],offset[i],
             tag,inspect_addr,busy[i],valid[i],bank[i],done[i],addr[i],data[i],a[i],b[i]);
     end
     // Monitor samples DUT output pins after each rising edge; it never reads
     // the driver vectors or sequence-item parameters as coverage observations.
+    // Observe the command pins at their sampling edge, before NBA updates.
+    // A common one-cycle delay on BOTH lanes must not pass merely because
+    // the relative skew and final data look correct.
+    always @(posedge clk)
+        if (!reset)
+            for (int i=0;i<2;i++)
+                if (start[i])
+                    $display("START %0d %0d %0d %0d %0d %0d %0d",
+                             tag,i,cycle+1,direction[i],count[i],offset[i],busy[i]);
     always @(negedge clk) begin
         cycle=cycle+1;
         if (!reset)

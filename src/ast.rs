@@ -586,6 +586,61 @@ pub enum Expr {
     Unknown(String),
 }
 
+/// Bounded integer/bool target conversion. Scalar bit patterns stay in i64;
+/// signed narrow targets are sign-extended, Boolean targets test nonzero.
+pub(crate) fn integer_cast_signature(ty: &str) -> Option<(u32, bool)> {
+    let t = ty.trim();
+    if let Some((base, width)) = t.split_once('[') {
+        let width = width.strip_suffix(']')?.trim().parse::<u32>().ok()?;
+        if !(1..=64).contains(&width) { return None; }
+        return match base.trim() { "bit" => Some((width, true)), "int" => Some((width, false)), _ => None };
+    }
+    match t {
+        "bit" => Some((1, true)),
+        "int" | "integer" | "signed" | "int32" => Some((32, false)),
+        "uint" | "unsigned" | "uint32" => Some((32, true)),
+        "shortint" | "int16" => Some((16, false)),
+        "uint16" => Some((16, true)),
+        "int8" => Some((8, false)),
+        "byte" | "uint8" => Some((8, true)),
+        "longint" | "int64" => Some((64, false)),
+        "uint64" | "ulongint" => Some((64, true)),
+        _ => None,
+    }
+}
+
+pub(crate) fn cast_bits(value: i64, width: u32, unsigned: bool) -> Option<i64> {
+    if !(1..=64).contains(&width) { return None; }
+    if width == 64 { return Some(value); }
+    let mask = (1u64 << width) - 1;
+    let raw = value as u64 & mask;
+    if !unsigned && (raw >> (width - 1)) & 1 != 0 {
+        Some((raw | !mask) as i64)
+    } else { Some(raw as i64) }
+}
+
+pub(crate) fn scalar_integer_cast(ty: &str, value: i64) -> Option<i64> {
+    if ty.trim() == "bool" { return Some(i64::from(value != 0)); }
+    let (width, unsigned) = integer_cast_signature(ty)?;
+    cast_bits(value, width, unsigned)
+}
+
+pub(crate) fn literal_float(expr: &Expr) -> Option<f64> {
+    match expr {
+        Expr::Float(v) => Some(*v),
+        Expr::Unary(op, inner) if op == "-" => Some(-literal_float(inner)?),
+        Expr::Unary(op, inner) if op == "+" => literal_float(inner),
+        _ => None,
+    }
+}
+
+/// Float literal to integer conversion, restricted to finite signed i64
+/// values; fractional part is truncated toward zero (PSS 8.7.2).
+pub(crate) fn float_literal_integer(value: f64) -> Option<i64> {
+    let v = value.trunc();
+    (v.is_finite() && v >= i64::MIN as f64 && v < -(i64::MIN as f64)).then_some(v as i64)
+}
+
 impl Expr {
     /// Best-effort constant evaluation (used for widths, counts, constants).
     pub fn eval_const(&self, consts: &dyn Fn(&str) -> Option<i64>) -> Option<i64> {
@@ -593,11 +648,17 @@ impl Expr {
             Expr::Int(v) => Some(*v),
             Expr::OpenLow => Some(i64::MIN),
             Expr::Bool(b) => Some(if *b { 1 } else { 0 }),
-            Expr::Path(p) if p.segments.len() == 1 => consts(&p.segments[0]),
+            Expr::Path(p) => consts(&p.segments.join("::")),
+            Expr::Cast(ty, operand) => {
+                if let Some(v) = literal_float(operand) {
+                    if ty == "bool" { return Some(i64::from(v != 0.0)); }
+                    scalar_integer_cast(ty, float_literal_integer(v)?)
+                } else { scalar_integer_cast(ty, operand.eval_const(consts)?) }
+            }
             Expr::Unary(op, e) => {
                 let v = e.eval_const(consts)?;
                 match op.as_str() {
-                    "-" => Some(-v),
+                    "-" => v.checked_neg(),
                     "+" => Some(v),
                     "!" => Some(if v == 0 { 1 } else { 0 }),
                     _ => None,

@@ -1674,7 +1674,8 @@ component C {
     assert_eq!(get("b"), 0b1010);
     assert_eq!(get("h"), 0xFF);
     assert_eq!(get("d"), 2);
-    assert_eq!(get("sd"), 12);
+    // PSS 3.1 4.6.1's explicit 4'sd12 example interprets 1100 as -4.
+    assert_eq!(get("sd"), -4);
     assert_eq!(get("o"), 0o7);
 }
 

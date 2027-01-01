@@ -16,7 +16,7 @@ package c01_pkg {
                 us  = 1_000_000;   // underscore separator
                 p   = 2 ** 10;     // power operator -> 1024
                 sd  = 4'sd12;      // signed 4-bit: 12 is out of range -> -4
-                sh  = 16'sH_FF;    // signed 16-bit, sign-extended     -> -1
+                sh  = 16'sHF_F;    // signed 16-bit, sign-extended     -> -1
             }
         };
     };

@@ -1,0 +1,10 @@
+// Baseline portable intent. The benchmark adds a constraint from a missing
+// DUT-observed response bin to a copy of this model, never preselects vectors.
+component pss_top {
+    action txn {
+        rand int in [0..1] op;
+        rand int in [0..255] a;
+        rand int in [0..255] b;
+        // TARGET_CONSTRAINTS
+    }
+}

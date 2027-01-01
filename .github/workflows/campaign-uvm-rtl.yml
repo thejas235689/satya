@@ -1,0 +1,44 @@
+name: Campaign UVM drives DMA RTL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  uvm-dut-scoreboard:
+    name: Generated UVM -> DMA DUT + independent pin scoreboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: accellera-official/uvm-core
+          ref: 78c06547a2a0a29b3dc9dcafae62b75b2ff61544
+          path: uvm-core
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Satya and pinned Verilator
+        run: |
+          cargo build --release --locked
+          python -m pip install "verilator==5.54.0"
+      - name: Execute generated sequences on actual two-lane DMA RTL
+        env:
+          VERILATOR: verilator-cli
+        run: UVM_SRC="$PWD/uvm-core/src" bash tests/campaign/uvm_rtl.sh target/dma-uvm-rtl-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dma-uvm-rtl-evidence
+          path: |
+            target/dma-uvm-rtl-evidence/*.log
+            target/dma-uvm-rtl-evidence/*.json
+            target/dma-uvm-rtl-evidence/expected.txt
+            target/dma-uvm-rtl-evidence/suite/manifest.json
+          if-no-files-found: warn

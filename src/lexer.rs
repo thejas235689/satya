@@ -338,7 +338,7 @@ impl Lexer {
                 let nxt = self.peek_at(1);
                 if matches!(nxt, Some(ch) if ch.is_ascii_digit() || "bBoOdDhHsS".contains(ch)) {
                     self.bump();
-                    let kind = self.lex_sized_number(line, col)?;
+                    let kind = self.lex_sized_number(None, line, col)?;
                     out.push(Token { kind, line, col });
                 } else if nxt == Some('{') {
                     // `'{ ... }` — an aggregate literal.
@@ -382,26 +382,24 @@ impl Lexer {
         }
     }
 
-    /// A sized literal after `'`: `4'b1010`, `8'hFF`, `16'd42`.
-    fn lex_sized_number(&mut self, line: usize, col: usize) -> PssResult<TokKind> {
-        // An optional `s`/`S` marks the literal as signed (PSS Syntax 1):
-        // `4'sd12`, `16'sH_FF`.
-        if matches!(self.peek(), Some('s') | Some('S')) {
-            self.bump();
-        }
-        let radix = match self.peek() {
-            Some('b') | Some('B') => 2,
-            Some('o') | Some('O') => 8,
-            Some('d') | Some('D') => 10,
-            Some('h') | Some('H') => 16,
-            _ => 10,
+    /// Parse a based integer's actual bit pattern (PSS 3.1 4.6.1).
+    /// Satya's carrier is a signed i64; preserve unsigned bit patterns and
+    /// sign-extend signed forms at their declared (or inferred) width.
+    fn lex_sized_number(&mut self, width: Option<u32>, line: usize, col: usize) -> PssResult<TokKind> {
+        let signed = matches!(self.peek(), Some('s') | Some('S'));
+        if signed { self.bump(); }
+        let radix = match self.bump() {
+            Some('b' | 'B') => 2,
+            Some('o' | 'O') => 8,
+            Some('d' | 'D') => 10,
+            Some('h' | 'H') => 16,
+            _ => return Err(PssError::new("expected b/o/d/h after based-literal quote", line, col)),
         };
-        if matches!(
-            self.peek(),
-            Some('b') | Some('B') | Some('o') | Some('O') | Some('d') | Some('D') | Some('h') | Some('H')
-        ) {
-            self.bump();
-        }
+        // The base token and the digit token may be separated by whitespace.
+        while self.peek().is_some_and(char::is_whitespace) { self.bump(); }
+        // Keep the historical leading separator extension (e.g. 16'sH_FF)
+        // for pinned upstream curated/lexical/numbers.pss compatibility.
+        // PSS Syntax 1 requires a digit first; this is not a conformance claim.
         let mut digits = String::new();
         while let Some(ch) = self.peek() {
             if ch == '_' {
@@ -413,9 +411,35 @@ impl Lexer {
                 break;
             }
         }
-        u64::from_str_radix(&digits, radix)
-            .map(|v| TokKind::Int(v as i64))
-            .map_err(|_| PssError::new(format!("invalid sized literal `'{}`", digits), line, col))
+        if width.is_some_and(|n| !(1..=64).contains(&n)) {
+            return Err(PssError::new("based literal width outside Satya's 1..64-bit subset", line, col));
+        }
+        let raw = u64::from_str_radix(&digits, radix)
+            .map_err(|_| PssError::new(format!("invalid based literal `'{}`", digits), line, col))?;
+        let used = (64 - raw.leading_zeros()).max(1);
+        let digit_bits = match radix {
+            2 => digits.len() as u32,
+            8 => (digits.len() as u32).saturating_mul(3),
+            16 => (digits.len() as u32).saturating_mul(4),
+            _ => used.saturating_add(u32::from(signed)),
+        };
+        let natural = digit_bits.max(used);
+        let target = width.unwrap_or_else(|| natural.max(32));
+        if target > 64 {
+            return Err(PssError::new("based literal requires more than 64 bits", line, col));
+        }
+        let mask = |n: u32| if n == 64 { u64::MAX } else { (1u64 << n) - 1 };
+        let mut bits = raw & mask(target);
+        // For explicit signed based (nondecimal) values, extend the source
+        // digit group's sign into any wider destination before interpreting it.
+        if signed && width.is_some() && radix != 10 && natural > 0 && natural < target
+            && (raw >> (natural - 1)) & 1 != 0 {
+            bits |= mask(target) ^ mask(natural);
+        }
+        if signed && target < 64 && (bits >> (target - 1)) & 1 != 0 {
+            bits |= !mask(target);
+        }
+        Ok(TokKind::Int(bits as i64))
     }
 
     fn lex_number(&mut self, line: usize, col: usize) -> PssResult<TokKind> {
@@ -517,24 +541,19 @@ impl Lexer {
 
         // A based literal may follow the size: `64'd2`, `8'hFF`, `4'b1010`
         // Keep only the stated number of low bits (PSS 3.1, 4.6.1).
-        if self.peek() == Some('\'') {
-            if let Some(nxt) = self.peek_at(1) {
-                if "bBoOdDhHsS".contains(nxt) {
-                    self.bump(); // the apostrophe
-                    let width = s.replace('_', "").parse::<u32>()
-                        .map_err(|_| PssError::new("invalid literal width", line, col))?;
-                    let token = self.lex_sized_number(line, col)?;
-                    return Ok(match token {
-                        TokKind::Int(v) if width < 64 => TokKind::Int((v as u64 & ((1u64 << width) - 1)) as i64),
-                        t => t,
-                    });
-                }
-            }
+        let mut gap = 0;
+        while self.peek_at(gap).is_some_and(char::is_whitespace) { gap += 1; }
+        if self.peek_at(gap) == Some('\'')
+            && self.peek_at(gap + 1).is_some_and(|nxt| "bBoOdDhHsS".contains(nxt)) {
+            for _ in 0..=gap { self.bump(); }
+            let width = s.parse::<u32>()
+                .map_err(|_| PssError::new("invalid literal width", line, col))?;
+            return self.lex_sized_number(Some(width), line, col);
         }
         // `oct_number ::= 0 { oct_digit | _ }` (PSS Syntax 1): a leading zero
         // makes the literal octal, so `0777` is 511, not 777. It was parsed as
         // decimal, which silently gave a different value than the standard says.
-        if s.len() > 1 && s.starts_with('0') && s.chars().all(|c| ('0'..='7').contains(&c)) {
+        if s.len() > 1 && s.starts_with('0') {
             let val = i64::from_str_radix(&s, 8).map_err(|_| {
                 PssError::new(format!("invalid octal literal `{}`", s), line, col)
             })?;

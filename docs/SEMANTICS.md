@@ -135,7 +135,7 @@ consistent with these). With `:/`, `[100..102 :/ 6, 200 := 2]` gives
 | target-code `{{ }}` templates | 22.2 | an opening `{{` with no matching `}}` in a triple-quoted block is an error |
 | collection literal assignment | 8.5 | ✔ `L = {a, b, c};` in `exec` gives a collection its elements |
 | floating-point literals | 1 | ✔ `20.14`, `2e6`, `1_0.2_5`; the value is the IEEE-754 bit pattern, as for `float_pkg` |
-| based literals | 1 | ✔ `4'b1010` (10), `8'hFF` (255), `64'd2` and the signed forms `4'sd12`, `16'sH_FF` (255) — the token carries the *value*, the size being a width hint |
+| based literals | 1 | ✔ `4'b1010` (10), `8'hFF` (255), `64'd2` and signed forms `4'sd12` (-4), `16'sHF_F` (-1) — explicit 1–64-bit widths truncate/sign-extend; see [language limits](LANGUAGE_TYPE_SOFT_LIMITS.md) |
 | escaped identifiers | 4 | `\top-level_c`, `\do-write` |
 | the power operator | 8.4 | ✔ `**`, evaluated (`2 ** 10` = 1024) |
 | an `open_range_list` mixing values and ranges | 8.5.9 | ✎ **moved here from §1, where the row simply gave `[1, 3, 5..9]` as accepted.** Accepted is not enough: a mixed list is honoured member by member (`[1, 4, 9..12]` and `[1, 3, 5..9]` reach every member), but if the list contains an **open-ended** range the open range is never chosen and the solve collapses onto the first single value — `constraint z in [1, 4, 9..12, 20..]` gave `z = 1` on all 60 seeds tried, and `[9..12, 20..]` only ever produced 9..12 |

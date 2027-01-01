@@ -72,6 +72,10 @@ impl Backend for JsonBackend {
                 "      \"constraints\": {{\"satisfied\": {}, \"total\": {}}},\n",
                 step.satisfied, step.total
             ));
+            if step.soft_total > 0 {
+                s.push_str(&format!("      \"soft_preferences\": {{\"retained\": {}, \"total\": {}, \"method\": \"bounded_seeded_search\"}},\n",
+                    step.soft_retained, step.soft_total));
+            }
             for (label, entries) in [("unsatisfied_constraints", &step.unsatisfied),
                 ("unevaluated_constraints", &step.unevaluated)] {
                 let values = entries.iter().map(|e| format!("\"{}\"", json_escape(e)))
